@@ -1,0 +1,47 @@
+# ==========================================
+# THE LAZY LIBRARIAN - .gitignore
+# ==========================================
+
+# Kaggle datasets - do not publish
+data/raw/
+*.csv
+
+# Keep the experiment results (aggregated metrics only)
+!experiments.csv
+
+# 2. Python virtual environments
+.venv/
+venv/
+env/
+
+# 3. Python cache files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 4. Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# 5. Generated models and artifacts
+artifacts/
+models/
+*.pkl
+*.joblib
+*.npy
+*.npz
+
+# 6. Personal notes
+_plan-perso.md
+
+# 7. Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# 8. Operating system and IDE files
+.DS_Store
+Thumbs.db
+.idea/
+
+# 9. Temporary files
+*.log
