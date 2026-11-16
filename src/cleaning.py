@@ -7,6 +7,7 @@ RawDataPath = Path("data/raw")
 CleanedDataPath = Path("data/cleaned")
 
 un_jour = 86400 #en secondes
+invisible = "[\u200e\u200f]" #caractères invisibles
 
 #netoyyage interactions
 def clean_interactions(inter):
@@ -21,6 +22,12 @@ def clean_interactions(inter):
     inter = inter.drop(columns=["ecart_t"])
     inter = inter.sort_values(["u", "t"]).reset_index(drop=True)
     return inter
+
+def clean_subjects(texte):
+    if  pd.isna(texte):
+        return ""
+
+
 
 def clean_items(items):
     items = items.copy()
