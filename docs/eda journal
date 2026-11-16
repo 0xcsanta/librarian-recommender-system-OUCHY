@@ -1,0 +1,553 @@
+#### Step 02.1 — Initial inspection of interactions.csv
+
+**Objective**
+
+Inspect the interaction table and investigate the possible meaning
+of its columns.
+
+**Code and concepts**
+
+Used read_csv to load the data, head to inspect sample rows,
+shape to obtain dimensions, and info to examine detected types
+and non-null counts. Tested to_datetime on five values of t,
+assuming Unix timestamps expressed in seconds, with UTC output.
+
+**Results**
+
+- The table contains 87,047 rows and 3 columns: u, i and t.
+- u and i have dtype int64; t has dtype float64.
+- Each column contains 87,047 non-null values.
+- The five converted t values produced dates in 2023 and 2024.
+
+**Interpretation**
+
+The proposed meanings are user identifier for u, book identifier
+for i, and interaction timestamp for t. These remain hypotheses
+pending confirmation from the dataset documentation.
+
+No missing values were detected by Pandas. This does not establish
+that all recorded values are valid. The sample dates do not establish
+the full temporal coverage of the dataset.
+
+**Decisions**
+
+No cleaning was performed. The original t column was retained;
+the date conversion was exploratory.
+
+
+#### Step 02.2 — Initial inspection of items.csv
+
+**Objective**
+
+Understand the catalogue structure and identify a possible link
+with the interaction table.
+
+**Code and concepts**
+
+Used read_csv, shape, info and head to inspect dimensions,
+column names, detected types, non-null counts and sample records.
+
+**Results**
+
+- The table contains 15,291 rows and 6 columns.
+- Title, Author, ISBN Valid, Publisher and Subjects are textual.
+- i has dtype int64.
+- Missing values detected by Pandas:
+  - Title: 0
+  - Author: 2,653
+  - ISBN Valid: 723
+  - Publisher: 25
+  - Subjects: 2,223
+  - i: 0
+- Some ISBN Valid cells contain multiple semicolon-separated codes.
+
+**Interpretation**
+
+Each row appears to describe a catalogue entry.
+The shared column i is the candidate link between the catalogue
+and the interaction table. Its uniqueness and cross-table
+consistency have not yet been verified.
+
+**Decisions**
+
+No cleaning or transformation was performed. Missing metadata
+was recorded for further assessment.
+
+
+#### Step 02.3 — Initial inspection of sample_submission.csv
+
+**Objective**
+
+Understand the structure used to submit recommendations.
+
+**Code and concepts**
+
+Used read_csv, shape, info and head to inspect the table.
+Used loc to select one cell, split to separate its contents
+on whitespace, and len to count the resulting elements.
+
+**Results**
+
+- The table contains 7,838 rows and 2 columns.
+- user_id has dtype int64.
+- recommendation has a textual dtype.
+- Both columns contain 7,838 non-null values.
+- The first recommendation cell contains 10 space-separated
+  identifiers.
+
+**Interpretation**
+
+Each row associates a user with example recommendations.
+These values describe a submission format, not an observed
+reading history.
+
+The first inspected cell contains 10 identifiers. This does
+not establish the count for every row or the official requirement.
+
+**Decisions**
+
+No cleaning or transformation of the source table was performed.
+The file was inspected as a submission template.
+
+
+
+
+
+#### Step 03.1 — Quantifying missing catalogue metadata
+
+**Objective**
+
+Measure the extent of missing metadata before considering
+any cleaning decisions.
+
+**Code and concepts**
+
+Used isna and sum to count missing values by column.
+Divided these counts by the number of catalogue rows and
+multiplied by 100 to obtain percentages.
+Combined both measures in a DataFrame.
+
+**Results**
+
+- Author: 2,653 missing values (17.35%).
+- Subjects: 2,223 (14.54%).
+- ISBN Valid: 723 (4.73%).
+- Publisher: 25 (0.16%).
+- Title and i: no missing values detected by Pandas.
+
+**Interpretation**
+
+Author has the highest missing-value rate.
+The practical impact depends on the information required
+by the model. Missing author metadata does not, by itself,
+justify excluding a catalogue entry.
+
+These percentages describe catalogue rows, not interactions.
+
+**Decisions**
+
+Retain all rows at this stage. No deletion or imputation
+was performed. Further investigation is required before
+choosing a treatment for missing metadata.
+
+
+#### Step 03.2 — Exact duplicates and repeated user–item pairs
+
+**Objective**
+
+Distinguish identical records from repeated interactions between
+the same user and item.
+
+**Code and concepts**
+
+Used duplicated to detect identical records across u, i and t.
+The default setting counts occurrences beyond the first;
+keep=False selects every occurrence in each duplicate group.
+
+Used groupby and size to count interactions per user–item pair.
+Inspected duplicate records in a separate copy with readable dates.
+
+**Results**
+
+- 2 additional exact duplicate rows were detected.
+- They belong to 2 groups containing 4 rows in total.
+- The affected pairs are (1323, 10037) and (7210, 12290).
+- 10,376 user–item pairs occur more than once.
+- These repeated pairs account for 33,420 interaction rows,
+  including their first occurrences.
+- Exact duplicates are included in the repeated-pair counts.
+
+**Interpretation**
+
+Identical observed records exist, but their cause is unknown.
+Repeated user–item pairs may represent legitimate events.
+Neither finding alone establishes that records should be deleted.
+
+**Decisions**
+
+Retain all records at this stage, pending clarification of event
+semantics. No rows were deleted and repeated pairs were not
+aggregated.
+
+
+#### Step 03.3 — Checking blank text and candidate missing-value markers
+
+**Objective**
+
+Look for additional representations of missing metadata
+among the loaded textual values.
+
+**Code and concepts**
+
+Inspected Title, Author, ISBN Valid, Publisher and Subjects.
+Used str.strip and str.lower for temporary normalization,
+eq to detect empty strings, and isin to detect exact matches
+with candidate markers.
+
+The tested markers were: unknown, n/a, na, none, null, nan and ?.
+
+**Results**
+
+All five columns returned:
+- 0 blank strings after stripping surrounding whitespace.
+- 0 matches with the tested candidate markers.
+
+**Interpretation**
+
+These checks did not flag additional missing-value
+representations in the loaded DataFrame.
+Existing missing values remain unchanged.
+
+The result applies to the tested conditions and does not
+establish overall textual consistency.
+
+**Decisions**
+
+No replacement or normalization was applied to the source
+DataFrame. No additional cleaning was justified by this check.
+
+
+#### Step 03.4 — Examining joint missingness patterns
+
+**Objective**
+
+Measure how missing metadata accumulates within catalogue
+entries and examine the overlap between missing authors
+and missing subjects.
+
+**Code and concepts**
+
+Used isna().sum(axis=1) to count missing textual fields per row,
+then value_counts and sort_index to summarize the distribution.
+Used crosstab with margins to examine joint missingness.
+
+**Results**
+
+Number of rows by missing textual-field count:
+- 0 missing: 10,147
+- 1 missing: 4,719
+- 2 missing: 374
+- 3 missing: 47
+- 4 missing: 4
+
+Overall, 5,144 rows have at least one missing textual field,
+and 425 have at least two.
+
+Author and Subjects are both missing in 121 rows.
+Among 2,653 rows without an author, 2,532 have subjects available.
+
+**Interpretation**
+
+Missing authors and missing subjects largely affect different
+entries. Other metadata may remain available when one field
+is absent. These descriptive results do not establish the
+mechanism causing missingness.
+
+**Decisions**
+
+Retain all rows at this stage. No imputation or deletion
+was performed.
+
+
+#### Step 03.5 — Timestamp conversion and observed date range
+
+**Objective**
+
+Check timestamp finiteness, test conversion across the full
+interaction table, and establish the observed date range.
+
+**Code and concepts**
+
+Used np.isfinite to identify finite numerical values.
+Used Boolean-mask inversion to count non-finite values.
+
+Converted t with pd.to_datetime, assuming Unix seconds and UTC.
+Used errors="coerce" to expose conversion failures as NaT,
+then inspected missing-date counts and temporal bounds.
+
+**Results**
+
+- Finite timestamps: 87,047.
+- Non-finite timestamps: 0.
+- Failed date conversions: 0.
+- Earliest converted date: 2023-01-02 12:47:23 UTC.
+- Latest converted date: 2024-10-14 16:57:34 UTC.
+
+**Interpretation**
+
+All timestamps can be converted under the tested Unix-seconds
+interpretation. This supports the hypothesis, but the official
+column definition still requires confirmation.
+
+The date bounds do not establish uniform temporal coverage
+or the correctness of every recorded event time.
+
+**Decisions**
+
+No records were removed. Converted dates were stored separately;
+the original t column was retained.
+
+
+
+
+
+#### Step 04.1 — Identifier uniqueness and cross-table consistency
+
+**Objective**
+
+Verify candidate-key uniqueness and identifier correspondences
+between the catalogue, interactions and submission template.
+
+**Code and concepts**
+
+Used is_unique to check key uniqueness.
+Constructed sets of distinct identifiers and used set differences
+to identify references absent from another table.
+
+**Results**
+
+- Catalogue item IDs and submission user IDs are unique.
+  Earlier checks found no missing values in these columns.
+- No interaction item ID is absent from the catalogue.
+- 15,109 distinct item IDs occur in the interaction table.
+- 182 catalogue entries have no observed interaction.
+- Historical and submission user-ID sets are identical,
+  containing 7,838 distinct identifiers.
+
+**Interpretation**
+
+Each interaction has exactly one matching catalogue entry
+at the identifier level.
+
+The catalogue includes items without observed history.
+No submission user lacks history in the full supplied dataset;
+this may change after an evaluation split.
+
+**Decisions**
+
+Retain the complete catalogue, including the 182 entries without
+observed interactions. No identifier modification or filtering
+was performed.
+
+
+
+
+## Étape 4 — Analyser l’activité des utilisateurs
+
+L’objectif est de mesurer la quantité d’historique disponible pour chaque utilisateur.
+
+On distingue le nombre total d’interactions du nombre de livres distincts : plusieurs interactions avec le même livre augmentent le premier, mais pas le second.
+
+Cette étape est descriptive. Les données d’origine restent inchangées.
+
+### Résultats — Activité des utilisateurs
+
+L’analyse porte sur 7 838 utilisateurs.
+
+#### Volume d’interactions
+
+Le nombre d’interactions par utilisateur varie de 3 à 385.
+La médiane est de 6 interactions, contre une moyenne de 11,11.
+
+La moyenne supérieure à la médiane indique que les utilisateurs
+les plus actifs tirent la moyenne vers le haut.
+
+#### Diversité de l’historique
+
+Le nombre de livres distincts par utilisateur varie de 1 à 167.
+La médiane est de 4 livres distincts, contre une moyenne de 8,17.
+
+- 317 utilisateurs, soit 4,04 %, ont un seul livre distinct.
+- 3 163 utilisateurs, soit 40,35 %, ont au plus 3 livres distincts.
+- 4 539 utilisateurs, soit 57,91 %, ont au plus 5 livres distincts.
+
+Les interactions répétées augmentent le volume d’événements
+sans augmenter le nombre de livres distincts de l’historique.
+
+#### Conséquences pour la suite
+
+Une majorité des utilisateurs possède un historique limité
+en nombre de livres distincts. Cela peut rendre l’estimation
+de leurs préférences plus difficile.
+
+Tous les utilisateurs ont un historique dans les données complètes.
+Cette propriété devra être vérifiée à nouveau après la séparation
+entre entraînement et validation.
+
+Aucun utilisateur ni aucune interaction n’est supprimé à cette étape.
+
+
+
+
+## Étape 5 — Analyser la popularité des livres
+
+L’objectif est de comprendre comment les interactions se répartissent
+entre les livres du catalogue.
+
+Pour chaque livre, on mesure :
+- le nombre total d’interactions ;
+- le nombre d’utilisateurs distincts.
+
+Plusieurs interactions d’un même utilisateur augmentent le premier
+compteur, mais pas le second.
+
+Les livres sans interaction sont inclus dans l’analyse.
+
+### Résultats — Popularité des livres
+
+L’analyse porte sur les 15 291 livres du catalogue, y compris
+les 182 livres sans interaction observée.
+
+#### Une majorité de livres peu observés
+
+La médiane est de 4 interactions et de 3 utilisateurs distincts
+par livre. Les moyennes sont respectivement de 5,69 et de 4,19.
+
+- 182 livres, soit 1,19 %, n’ont aucune interaction.
+- 2 301 livres, soit 15,05 %, sont associés à un seul utilisateur.
+- 52,64 % des livres sont associés à au plus 3 utilisateurs,
+  en incluant les livres sans interaction.
+
+Le livre associé au plus grand nombre d’utilisateurs est
+l’item 11366 : 150 utilisateurs distincts et 380 interactions.
+
+#### Concentration des interactions
+
+Pour cette mesure, les livres sont classés par nombre total
+d’interactions.
+
+| Livres les plus actifs | Part du catalogue | Part des interactions |
+| --- | ---: | ---: |
+| 10 premiers | 0,07 % | 2,71 % |
+| 100 premiers | 0,65 % | 9,62 % |
+| 1 000 premiers | 6,54 % | 26,95 % |
+
+Une petite fraction du catalogue concentre une part
+disproportionnée des interactions. Cependant, 73,05 % des
+interactions concernent les livres situés hors des 1 000 premiers.
+
+#### Conséquences pour la suite
+
+La popularité constitue un premier signal à examiner pour
+construire un modèle de référence. Son efficacité devra être
+mesurée sur une validation locale.
+
+De nombreux livres disposent de peu d’utilisateurs observés.
+Les 182 livres sans interaction ne fournissent aucun historique
+collaboratif dans ces données ; leurs métadonnées pourront
+éventuellement apporter d’autres informations.
+
+Aucun livre ni aucune interaction n’est supprimé à cette étape.
+
+
+
+
+## Étape 6 — Densité des relations utilisateur–livre
+
+On considère une relation comme observée lorsqu’un utilisateur
+possède au moins une interaction avec un livre.
+
+Une paire répétée compte donc une seule fois pour cette mesure.
+
+La densité correspond au nombre de paires distinctes observées,
+divisé par le nombre de paires possibles entre les utilisateurs
+et les livres du catalogue.
+
+Une paire non observée indique une absence d’interaction dans
+les données disponibles, et non un désintérêt certain.
+
+### Résultats — Densité des relations utilisateur–livre
+
+Les données comprennent :
+- 7 838 utilisateurs ;
+- 15 291 livres dans le catalogue ;
+- 64 003 paires utilisateur–livre distinctes observées.
+
+Le nombre de paires théoriquement possibles est de 119 850 858.
+
+Les paires observées représentent 0,053402 % des paires possibles.
+La proportion de paires non observées est donc de 99,946598 %.
+
+#### Interprétation
+
+Les relations utilisateur–livre sont très peu denses :
+environ 5,34 paires sur 10 000 possibles sont observées.
+
+Ce calcul utilise le catalogue complet, y compris les 182 livres
+sans interaction. Les interactions répétées d’une même paire
+ne sont comptées qu’une fois pour cette mesure.
+
+Une relation absente ne constitue pas un avis négatif :
+l’utilisateur peut ne pas avoir rencontré le livre, ou son
+interaction peut ne pas figurer dans les données disponibles.
+
+#### Conséquences pour la suite
+
+Un modèle collaboratif devra apprendre à partir de relations
+peu nombreuses par rapport à l’ensemble des relations possibles.
+
+Les analyses précédentes montrent également que cette information
+est inégalement répartie entre les utilisateurs et les livres.
+La validation devra permettre d’évaluer les performances obtenues
+avec ces historiques limités.
+
+Aucune donnée n’est supprimée ou modifiée à cette étape.
+
+
+
+
+## Étape 7 — Répartition temporelle et interactions répétées
+
+### 7.1 — Activité au fil du temps
+
+L’objectif est d’examiner, pour chaque mois :
+- le nombre d’interactions ;
+- le nombre d’utilisateurs actifs ;
+- le nombre de livres ayant au moins une interaction.
+
+Les dates sont interprétées en UTC. Les mois situés aux extrémités
+de la période peuvent être couverts partiellement : leurs volumes
+doivent être interprétés en tenant compte de cette couverture.
+
+### Observations — Répartition temporelle
+
+Les volumes mensuels fluctuent en 2023. Après février 2024,
+une diminution progressive apparaît dans les interactions enregistrées.
+
+Octobre 2024 est partiellement couvert, les données s’arrêtant
+le 14 octobre. Son volume brut ne peut pas être comparé directement
+à celui d’un mois complet.
+
+La baisse observée commence toutefois plusieurs mois auparavant.
+Sa cause ne peut pas être déterminée à partir de ce graphique.
+
+Cette évolution devra être prise en compte lors de la construction
+d’une validation temporelle.
+
+### 7.2 — Délais entre interactions d’un même utilisateur avec un livre
+
+L’objectif est de mesurer le temps séparant deux interactions
+successives d’une même paire utilisateur–livre.
+
+On examine ces délais avant de décider si certaines répétitions
+nécessitent un traitement. Aucun événement n’est supprimé.
