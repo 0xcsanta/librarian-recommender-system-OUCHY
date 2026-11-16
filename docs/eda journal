@@ -551,3 +551,201 @@ successives d’une même paire utilisateur–livre.
 
 On examine ces délais avant de décider si certaines répétitions
 nécessitent un traitement. Aucun événement n’est supprimé.
+
+### Résultats — Délais entre interactions répétées
+
+L’analyse porte sur 23 044 écarts entre interactions successives
+d’une même paire utilisateur–livre.
+
+Les premières interactions de chaque paire n’ont pas de délai
+précédent et ne participent pas à ce calcul.
+
+#### Répartition des délais
+
+- 2 écarts sont nuls, correspondant aux répétitions exactes
+  déjà repérées.
+- Le premier quartile est d’environ 6 secondes.
+- La médiane est de 38,14 jours.
+- Le délai maximal est d’environ 616,79 jours.
+
+Les délais couvrent donc des échelles très différentes :
+quelques secondes pour une partie des événements, et plusieurs
+semaines ou mois pour d’autres.
+
+#### Répétitions rapprochées
+
+| Délai maximal inclus | Nombre d’écarts | Part des écarts |
+| --- | ---: | ---: |
+| 5 secondes | 5 288 | 22,95 % |
+| 1 minute | 7 820 | 33,94 % |
+| 1 jour | 8 569 | 37,19 % |
+| 7 jours | 9 347 | 40,56 % |
+
+Ces seuils sont cumulatifs. Les pourcentages portent sur les
+écarts calculés, et non sur l’ensemble des interactions.
+
+Passer d’une minute à un jour ajoute 749 écarts,
+soit 3,25 points de pourcentage.
+
+#### Inspection d’exemples
+
+Dix exemples issus de paires différentes présentent des événements
+séparés de 3 à 6 secondes.
+
+Ces événements ont des timestamps différents. Ils ne sont donc
+pas des doublons exacts sur les colonnes u, i et t.
+
+La sélection est destinée à l’inspection et n’est pas aléatoire.
+Elle ne permet pas, à elle seule, de déterminer la cause
+des répétitions.
+
+#### Décisions
+
+Aucun événement n’est supprimé à cette étape.
+
+Les résultats ne suffisent pas à justifier un seuil automatique
+de suppression. La signification des événements doit être
+confirmée dans la documentation avant de décider d’un traitement.
+
+
+
+
+## Étape 8 — Examiner les métadonnées des livres
+
+L’objectif est de comprendre le contenu des champs textuels
+et de repérer des variations de présentation.
+
+On commence par :
+- observer quelques notices ;
+- rechercher les espaces en début et en fin de texte ;
+- quantifier certains motifs dans les titres, auteurs et ISBN.
+
+Un motif détecté n’est pas nécessairement une erreur.
+Aucune transformation des données d’origine n’est appliquée.
+
+### Résultats — Contenu et cohérence des métadonnées
+
+#### Titres
+
+14 853 titres, soit 97,14 % du catalogue, se terminent par ` /`.
+
+Les exemples sans cette terminaison ne présentent pas nécessairement
+d’anomalie. Certains titres contiennent aussi un `/` à l’intérieur.
+
+Une éventuelle normalisation devra donc cibler uniquement
+la terminaison exacte, sans supprimer tous les caractères `/`.
+
+#### Auteurs
+
+3 855 notices, soit 25,21 % du catalogue, contiennent un chiffre
+dans le champ Author.
+
+Les exemples présentent notamment des dates complètes ou partielles,
+ainsi que des indications de rôle. Ce champ ne contient donc pas
+toujours uniquement un nom.
+
+Une extraction du nom seul nécessiterait des règles supplémentaires.
+Aucune suppression générale des chiffres n’est appliquée.
+
+#### Espaces aux extrémités
+
+Aucun espace aux extrémités n’a été détecté dans les valeurs présentes
+de Title, Author, Publisher et Subjects.
+
+Six champs ISBN présentent des espaces aux extrémités.
+Ces six champs atteignent tous une longueur de 255 caractères.
+
+#### Structure des ISBN
+
+13 990 notices, soit 91,49 % du catalogue, contiennent un point-virgule
+dans le champ ISBN Valid.
+
+Les éléments doivent rester textuels pour préserver les zéros initiaux
+et le caractère X éventuellement présent dans un ISBN-10.
+
+La longueur maximale du champ est de 255 caractères ;
+146 notices atteignent cette limite.
+
+Après séparation et retrait des espaces autour des éléments,
+147 éléments non vides ont une longueur différente de 10 ou 13
+caractères. Ils concernent 146 notices.
+
+Parmi ces éléments :
+- 140 proviennent de champs de 255 caractères, dont 134 éléments
+  de longueur 12 ;
+- 7 proviennent de champs plus courts.
+
+Cette concentration à la longueur maximale constitue un indice
+de troncature, dont l’origine reste à confirmer.
+
+Parmi les sept autres éléments :
+- deux présentent un deux-points final ;
+- deux contiennent une annotation de volume ;
+- trois restent de format inexpliqué.
+
+La longueur seule ne garantit pas la validité d’un ISBN.
+Les clés de contrôle n’ont pas été vérifiées.
+
+#### Décisions pour la préparation des données
+
+- Conserver les valeurs sources et toutes les notices.
+- Préparer les éventuelles versions normalisées dans des champs distincts.
+- Pour les titres, cibler uniquement le suffixe exact ` /`.
+- Pour les auteurs, définir l’extraction selon les besoins du modèle.
+- Pour les ISBN, séparer les éléments et leurs annotations avant validation.
+- Ne pas compléter les codes potentiellement tronqués sans source fiable.
+- Choisir le traitement des métadonnées manquantes selon leur utilisation.
+
+Aucune transformation du tableau items n’est appliquée à cette étape.
+
+
+
+
+## Étape 9 — Vérifier le format de soumission
+
+L’objectif est de contrôler :
+- le nombre de recommandations par utilisateur ;
+- la possibilité d’interpréter les identifiants comme des entiers ;
+- leur présence dans le catalogue ;
+- les répétitions éventuelles dans une même liste.
+
+Le fichier sample_submission sert de modèle de présentation.
+Les contraintes attendues devront être confirmées dans les
+consignes officielles de la compétition.
+
+### Résultats — Vérification du fichier modèle de soumission
+
+Le fichier contient 7 838 lignes, avec des identifiants utilisateur
+uniques, comme vérifié précédemment.
+
+#### Structure des recommandations
+
+- Aucune recommandation n’est manquante ou vide.
+- Chaque ligne contient exactement 10 éléments.
+- Tous les éléments sont interprétables comme des entiers.
+- Tous les identifiants recommandés existent dans le catalogue.
+
+#### Répétitions dans les listes
+
+21 répétitions supplémentaires concernent 21 utilisateurs,
+soit environ 0,27 % des utilisateurs.
+
+Ces 21 listes contiennent chacune 10 éléments,
+mais seulement 9 identifiants de livres distincts.
+
+La présence de répétitions dans le fichier modèle ne permet pas
+de conclure qu’elles sont autorisées dans une soumission finale.
+
+#### Décisions et points à confirmer
+
+Le fichier modèle reste inchangé.
+
+Les consignes officielles doivent confirmer :
+- le nombre de recommandations attendu ;
+- les règles concernant les répétitions ;
+- la possibilité de recommander des livres déjà présents
+  dans l’historique de l’utilisateur ;
+- la métrique utilisée pour évaluer les recommandations.
+
+Ces contrôles décrivent le format du fichier modèle.
+Ils ne mesurent pas la qualité de ses recommandations.
