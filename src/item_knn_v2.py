@@ -31,7 +31,8 @@ item_similarity = cosine_similarity(data_matrix.T, dense_output=False) #similari
 
 #cette fois on ajoute des poids pour chaque paire (user,ivre)
 # plus le user a emprunté le libvre souvent plus il compte
-#plus il l'a emprunté recement plus il compte(il perds la moitie de son poids tous les 180 jours (365/2))
+#plus il l'a emprunté recement plus il compte(il perds la moitie de son poids tous les 180 jours car les donnes couvres environ 21 mois et un semestre dure 6 mois donc 6x30, les etudiants changent de livre a chque semestre )
+#un emprunt perd de son importance apres un semestre 
 
 demi_vie = 180
 
@@ -40,7 +41,7 @@ dernier = interactions.groupby(["u","i"])["t"].max() #date du dernier emprunt
 paires = pd.DataFrame({"nb_emprunts":nb_emprunts,"dernier":dernier}).reset_index()
 
 date_fin = interactions["t"].max()
-paires["age_jours"] = (date_fin - paires["dernier"]) / 86400
+paires["age_jours"] = (date_fin - paires["dernier"]) / 86400 #(nombre de secondes dans une hournne comme t est un timestamps unix le nombre de secondes ecoullees depuis le 1er janvier 1970, on convertit en jorus car demi_vie est en jours )
 paires["poids"]= paires["nb_emprunts"]*0.5 ** (paires["age_jours"]/ demi_vie)
 
 user_matrix = csr_matrix((paires["poids"], ( paires["u"], paires["i"])), shape= ( n_users,n_items))
