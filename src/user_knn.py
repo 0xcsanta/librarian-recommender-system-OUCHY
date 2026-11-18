@@ -1,91 +1,76 @@
+# User-user CF : recommander des livres à partir d’utilisateurs similaires
+
+import os
 import numpy as np
 import pandas as pd
-
 from scipy.sparse import csr_matrix
 from sklearn.metrics.pairwise import cosine_similarity
 
 
-# Charger les csv
 interactions = pd.read_csv("data/cleaned/interactions.csv")
 items = pd.read_csv("data/cleaned/items.csv")
-submission = pd.read_csv("data/raw/sample_submission.csv")
+submission = pd.read_csv("data/raw/sample_submission.csv", usecols=["user_id"])
+
+# Correspondance entre les identifiants et les positions dans la matrice
+user_ids = pd.Index(sorted(interactions["u"].unique()))
+item_ids = pd.Index(sorted(items["i"].unique()))
 
 
-# Faire correspondre les identifiants aux positions de la matrice
-user_ids = np.sort(interactions["u"].unique())
-item_ids = np.sort(items["i"].unique())
+# Matrice user-item : 1 si une interaction existe, 0 sinon
+def create_data_matrix(data, user_ids, item_ids):
+    pairs = data[["u", "i"]].drop_duplicates()
 
-user_to_index = {user_id: index for index, user_id in enumerate(user_ids)}
+    rows = user_ids.get_indexer(pairs["u"])
+    columns = item_ids.get_indexer(pairs["i"])
+    values = np.ones(len(pairs), dtype=np.float32)
 
-item_to_index = {item_id: index for index, item_id in enumerate(item_ids)}
-
-n_users = len(user_ids)
-n_items = len(item_ids)
-
-
-# Préparer une copie avec les indices de matrice
-matrix_interactions = interactions[["u", "i"]].copy()
-
-matrix_interactions["u"] = (matrix_interactions["u"].map(user_to_index))
-
-matrix_interactions["i"] = (matrix_interactions["i"].map(item_to_index))
+    return csr_matrix((values, (rows, columns)),shape=(len(user_ids), len(item_ids)))
 
 
-# Matrice utilisateur-livre binaire
-def create_data_matrix(data, n_users, n_items):
-    data = data.drop_duplicates(["u", "i"])
+data_matrix = create_data_matrix(interactions, user_ids, item_ids)
 
-    values = np.ones(len(data), dtype=np.float32)
+# Similarité cosinus entre les utilisateurs
+user_similarity = cosine_similarity(data_matrix, dense_output=False)
 
-    return csr_matrix((values, (data["u"], data["i"])),shape=(n_users, n_items))
-
-
-data_matrix = create_data_matrix(matrix_interactions, n_users, n_items)
-
-print("Utilisateurs :", n_users)
-print("Livres :", n_items)
-print("Dimensions de la matrice :", data_matrix.shape)
-print("Paires observées :", data_matrix.nnz)
-
-# Chaque ligne représente un utilisateur :
-# on compare donc directement les lignes de data_matrix.
-user_similarity = cosine_similarity(data_matrix,dense_output=False)
-
-# Un utilisateur ne participe pas comme son propre voisin.
+# Exclure l’utilisateur lui-même de ses voisins
 user_similarity.setdiag(0)
 user_similarity.eliminate_zeros()
 
-print("Dimensions de la matrice de similarité :",user_similarity.shape)
 
-def user_based_predict(interactions, similarity, epsilon=1e-9):
-    # Somme des interactions pondérées par les similarités
-    weighted_interactions = similarity.dot(interactions)
+# Somme pondérée des interactions des voisins, normalisée comme dans le cours
+def user_based_predict(data_matrix, similarity_row, epsilon=1e-9):
+    scores = similarity_row.dot(data_matrix).toarray().ravel()
+    return scores / (abs(similarity_row).sum() + epsilon)
 
-    # Somme des similarités pour chaque utilisateur à prédire
-    similarity_totals = np.asarray(abs(similarity).sum(axis=1)).ravel()
 
-    # Normalisation
-    normalization = 1.0 / (similarity_totals + epsilon)
+# Les dix livres les plus populaires pour compléter les recommandations
+top_populaires = interactions["i"].value_counts().index[:10].tolist()
 
-    predictions = weighted_interactions.multiply(normalization[:, np.newaxis])
+recommandations = []
 
-    return predictions.tocsr()
+for user in submission["user_id"]:
+    user_index = user_ids.get_loc(user)
 
-example_user_id = submission["user_id"].iloc[0]
-example_user_index = user_to_index[example_user_id]
+    scores = user_based_predict(data_matrix,user_similarity.getrow(user_index))
 
-example_prediction = user_based_predict(data_matrix,user_similarity.getrow(example_user_index))
+    top_10 = np.argsort(-scores, kind="stable")[:10]
+    reco = []
 
-scores = example_prediction.toarray().ravel()
+    # Retrouver les identifiants réels des livres ayant un score positif
+    for position in top_10:
+        if scores[position] > 0:
+            reco.append(int(item_ids[position]))
 
-top_positions = np.argsort(-scores, kind="stable")[:10]
+    # Compléter avec les populaires si nécessaire, sans répétition
+    for i in top_populaires:
+        if len(reco) < 10 and i not in reco:
+            reco.append(int(i))
 
-# Conserver uniquement les livres ayant un score positif
-top_positions = top_positions[scores[top_positions] > 0]
+    recommandations.append(" ".join(str(i) for i in reco))
 
-example_recommendations = pd.DataFrame({"i": item_ids[top_positions],"score": scores[top_positions]})
+submission["recommendation"] = recommandations
 
-example_recommendations = example_recommendations.merge(items[["i", "Title"]],on="i",how="left")
+os.makedirs("submission", exist_ok=True)
+submission.to_csv("submission/user_knn_v1.csv", index=False)
 
-print("Utilisateur :", example_user_id)
-print(example_recommendations.to_string(index=False))
+print(submission.head())
