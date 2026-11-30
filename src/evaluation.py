@@ -201,7 +201,7 @@ if embeddings is not None:
     print("Meilleur : k =", "tous" if meilleur_k is None else meilleur_k, "| gamma =", meilleur_gamma)
 #  4 bis. HYBRIDE ITEM-ITEM + USER-USER
 # item-item : notre meilleure version (v3 : emprunts + TF-IDF, sans embeddings)
-# user-user : la meilleure version de Nathan (src/user_knn_v10.py), avec ses réglages
+# user-user : la meilleure version de Nathan (src/user-user/user_knn_v10.py), avec ses réglages
 idf_alpha = 1.0     # puissance de l'IDF sur les profils
 n_voisins = 500     # nb de users voisins gardés
 puissance = 3.0     # "beta" de Nathan : renforce les fortes similarités
@@ -313,8 +313,8 @@ resultats_test = pd.DataFrame(resultats_test)
 print(resultats_test.round(4).to_string(index=False))
 
 # sauvegarder pour le README
-resultats_validation.to_csv("experiments_validation.csv", index=False)
-resultats_test.to_csv("experiments.csv", index=False)
-pd.DataFrame(resultats_embeddings).to_csv("experiments_embeddings.csv", index=False)
+resultats_validation.to_csv("experiments_item_validation.csv", index=False)
+resultats_test.to_csv("experiments_item.csv", index=False)
+pd.DataFrame(resultats_embeddings).to_csv("experiments_item_embeddings.csv", index=False)
 resultats_hybride.to_csv("experiments_hybride.csv", index=False)
-print("\nrésultats sauvegardés dans experiments.csv, experiments_validation.csv, experiments_embeddings.csv et experiments_hybride.csv")
+print("\nrésultats sauvegardés dans experiments_item.csv, experiments_item_validation.csv, experiments_item_embeddings.csv et experiments_hybride.csv")

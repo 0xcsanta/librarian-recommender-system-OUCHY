@@ -1,6 +1,6 @@
 # Hybride item-item + user-user
 # - item-item : notre meilleure version (v3 = emprunts + TF-IDF, src/Embeddings/item_knn_final.py)
-# - user-user : la meilleure version de Nathan (src/user_knn_v10.py)
+# - user-user : la meilleure version de Nathan (src/user-user/user_knn_v10.py)
 # - score final = alpha x item + (1 - alpha) x user, chaque score divisé par son max
 # - tous les réglages sont choisis sur la validation (src/evaluation.py)
 
