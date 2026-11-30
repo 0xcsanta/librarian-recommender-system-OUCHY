@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import TfidfVectorizer, TfidfTransformer
 
 interactions = pd.read_csv("data/cleaned/interactions.csv")
 items = pd.read_csv("data/cleaned/items.csv")
@@ -69,6 +69,30 @@ if os.path.exists("data/embeddings.npy"):
 else:
     embeddings = None
 
+# avec les embeddings, tous les livres se ressemblent un peu (similarité moyenne 0.31) :
+# on garde seulement les k plus proches voisins de chaque livre, le reste passe à 0
+# 1) on cherche une fois les 100 plus proches voisins de chaque livre
+if embeddings is not None:
+    plus_proches = np.zeros((n_items, 100), dtype=int)  # numéros des 100 voisins
+    similarites = np.zeros((n_items, 100))              # leur similarité
+    for debut in range(0, n_items, 1000):  # par paquets de 1000 livres (la matrice entière ferait ~1 Go)
+        sim = embeddings[debut:debut + 1000].dot(embeddings.T)  # cosinus (embeddings déjà normalisés)
+        ordre = np.argsort(-sim, axis=1)[:, :100]               # du plus proche au moins proche
+        plus_proches[debut:debut + 1000] = ordre
+        similarites[debut:debut + 1000] = np.take_along_axis(sim, ordre, axis=1)
+
+# 2) matrice livre x livre qui ne garde que les k premiers voisins
+def garder_k_voisins(k):
+    lignes = np.repeat(np.arange(n_items), k)   # chaque livre répété k fois
+    colonnes = plus_proches[:, :k].ravel()       # ses k voisins
+    valeurs = similarites[:, :k].ravel()         # leurs similarités
+    return csr_matrix((valeurs, (lignes, colonnes)), shape=(n_items, n_items))
+
+voisins_embeddings = {}
+if embeddings is not None:
+    for k in [20, 50, 100]:
+        voisins_embeddings[k] = garder_k_voisins(k)
+
 # 10 recommandations pour une liste de users
 def recommander(users, user_matrix, similarity, populaires, gamma=0, profils=None):
     reco = {}
@@ -113,7 +137,8 @@ def evaluer(reco, verite):
             "HitRate@10": np.mean(hit), "MRR@10": np.mean(mrr)}
 
 # lancer un modèle : apprendre sur "apprentissage", évaluer sur "cible"
-def tester(apprentissage, cible, demi_vie=None, beta=1.0, gamma=0):
+# k = None : embeddings de tous les livres ; k = 20, 50, 100 : seulement les k plus proches voisins
+def tester(apprentissage, cible, demi_vie=None, beta=1.0, gamma=0, k=None):
     data_matrix = create_data_matrix(apprentissage)
     item_similarity = cosine_similarity(data_matrix.T, dense_output=False)
     similarity = beta * item_similarity + (1 - beta) * text_similarity
@@ -123,13 +148,17 @@ def tester(apprentissage, cible, demi_vie=None, beta=1.0, gamma=0):
     else:
         user_matrix = create_user_matrix(apprentissage, demi_vie)
 
+    gamma_tous = 0  # poids des embeddings de tous les livres (passé à recommander)
     profils = None
-    if gamma > 0:
+    if gamma > 0 and k is None:
+        gamma_tous = gamma
         profils = user_matrix.dot(embeddings)
+    if gamma > 0 and k is not None:
+        similarity = similarity + gamma * voisins_embeddings[k]  # on ajoute les k voisins à la similarité
 
     populaires = apprentissage["i"].value_counts().index[:10].tolist()
     verite = cible.groupby("u")["i"].apply(set).to_dict()
-    reco = recommander(verite.keys(), user_matrix, similarity, populaires, gamma, profils)
+    reco = recommander(verite.keys(), user_matrix, similarity, populaires, gamma_tous, profils)
     return evaluer(reco, verite)
 
 
@@ -137,8 +166,8 @@ def tester(apprentissage, cible, demi_vie=None, beta=1.0, gamma=0):
 
 print("\nRéglages testés sur la VALIDATION (apprentissage = train) :")
 resultats_validation = []
-for demi_vie in [30, 90, 180, 365, 730]:
-    for beta in [1.0, 0.7, 0.5, 0.3]:
+for demi_vie in [30, 90, 120, 150, 180, 210, 240, 270, 365, 730]:
+    for beta in [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4]:
         score = tester(train, validation, demi_vie=demi_vie, beta=beta)["MAP@10"]
         resultats_validation.append({"demi_vie": demi_vie, "beta": beta, "MAP@10": score})
         print("  demi_vie =", demi_vie, "| beta =", beta, "| MAP@10 =", round(score, 4))
@@ -149,18 +178,107 @@ meilleure_demi_vie = int(meilleur["demi_vie"])
 meilleur_beta = float(meilleur["beta"])
 print("\nMeilleurs réglages : demi_vie =", meilleure_demi_vie, "| beta =", meilleur_beta)
 
-# choisir gamma (poids des embeddings) sur la validation, avec les meilleurs demi_vie et beta
+# choisir k (nb de voisins) et gamma (poids des embeddings) sur la validation, avec les meilleurs demi_vie et beta
 meilleur_gamma = 0
+meilleur_k = None
+resultats_embeddings = []
 if embeddings is not None:
-    meilleur_score = 0
-    for gamma in [0, 0.1, 0.25, 0.5, 1.0]:
-        score = tester(train, validation, demi_vie=meilleure_demi_vie, beta=meilleur_beta, gamma=gamma)["MAP@10"]
-        print("  gamma =", gamma, "| MAP@10 =", round(score, 4))
-        if score > meilleur_score:
-            meilleur_score = score
-            meilleur_gamma = gamma
-    print("Meilleur gamma :", meilleur_gamma)
-#  5. COMPARER LES MODÈLES SUR LE TEST (apprentissage = train + validation) 
+    print("\nEmbeddings sur la VALIDATION :")
+    meilleur_score = tester(train, validation, demi_vie=meilleure_demi_vie, beta=meilleur_beta)["MAP@10"]
+    print("  sans embeddings | MAP@10 =", round(meilleur_score, 5))
+    resultats_embeddings.append({"k": "sans", "gamma": 0, "MAP@10": meilleur_score})
+
+    for k in [None, 20, 50, 100]:
+        for gamma in [0.05, 0.1, 0.25, 0.5, 1.0]:
+            score = tester(train, validation, demi_vie=meilleure_demi_vie, beta=meilleur_beta, gamma=gamma, k=k)["MAP@10"]
+            nom_k = "tous" if k is None else str(k)
+            print("  k =", nom_k, "| gamma =", gamma, "| MAP@10 =", round(score, 5))
+            resultats_embeddings.append({"k": nom_k, "gamma": gamma, "MAP@10": score})
+            if score > meilleur_score:  # strictement mieux que sans embeddings, sinon on n'en met pas
+                meilleur_score = score
+                meilleur_gamma = gamma
+                meilleur_k = k
+    print("Meilleur : k =", "tous" if meilleur_k is None else meilleur_k, "| gamma =", meilleur_gamma)
+#  4 bis. HYBRIDE ITEM-ITEM + USER-USER
+# item-item : notre meilleure version (v3 : emprunts + TF-IDF, sans embeddings)
+# user-user : la meilleure version de Nathan (src/user_knn_v10.py), avec ses réglages
+idf_alpha = 1.0     # puissance de l'IDF sur les profils
+n_voisins = 500     # nb de users voisins gardés
+puissance = 3.0     # "beta" de Nathan : renforce les fortes similarités
+demi_vie_user = 730
+poids_soi = 3.0     # "gamma" de Nathan : poids du user lui-même
+
+# similarité entre users (cosinus sur les profils 0/1 pondérés par l'IDF), comme user_knn_v10
+def preparer_user_knn(apprentissage):
+    data_matrix = create_data_matrix(apprentissage)
+    idf = TfidfTransformer(norm=None)
+    idf.fit(data_matrix.copy())
+    idf_matrix = data_matrix.multiply(idf.idf_ ** idf_alpha).tocsr()
+    user_similarity = cosine_similarity(idf_matrix, dense_output=False)
+    user_similarity.setdiag(1.0)
+    user_similarity = user_similarity.tocsr()
+    user_similarity.eliminate_zeros()
+    weighted_matrix = create_user_matrix(apprentissage, demi_vie_user)  # nb d'emprunts x récence
+    return user_similarity, weighted_matrix
+
+# score user-user d'un user, comme user_knn_v10
+# (on ne divise pas par la somme des similarités : on divise ensuite par le max, ça revient au même)
+def score_user_knn(user, user_similarity, weighted_matrix):
+    similarity_row = user_similarity.getrow(user)
+    if similarity_row.nnz > n_voisins:  # garder les n_voisins plus similaires
+        a_enlever = np.argsort(-similarity_row.data, kind="stable")[n_voisins:]
+        similarity_row.data[a_enlever] = 0
+        similarity_row.eliminate_zeros()
+    similarity_row.data = similarity_row.data ** puissance
+    similarity_row.data[similarity_row.indices == user] *= poids_soi
+    return similarity_row.dot(weighted_matrix).toarray()[0]
+
+# chaque score est divisé par son max (sinon les deux ne sont pas à la même échelle),
+# puis : alpha x item + (1 - alpha) x user. On calcule tous les alpha d'un coup.
+def tester_hybride(apprentissage, cible, demi_vie, beta, alphas):
+    data_matrix = create_data_matrix(apprentissage)
+    item_similarity = cosine_similarity(data_matrix.T, dense_output=False)
+    similarity = beta * item_similarity + (1 - beta) * text_similarity
+    user_matrix = create_user_matrix(apprentissage, demi_vie)
+    user_similarity, weighted_matrix = preparer_user_knn(apprentissage)
+
+    populaires = apprentissage["i"].value_counts().index[:10].tolist()
+    verite = cible.groupby("u")["i"].apply(set).to_dict()
+
+    reco = {alpha: {} for alpha in alphas}
+    for user in verite:
+        score_item = user_matrix[user].dot(similarity).toarray()[0]
+        score_user = score_user_knn(user, user_similarity, weighted_matrix)
+        if score_item.max() > 0:
+            score_item = score_item / score_item.max()
+        if score_user.max() > 0:
+            score_user = score_user / score_user.max()
+
+        for alpha in alphas:
+            scores = alpha * score_item + (1 - alpha) * score_user
+            liste = [i for i in np.argsort(-scores)[:10] if scores[i] > 0]
+            for i in populaires:
+                if len(liste) < 10 and i not in liste:
+                    liste.append(i)
+            reco[alpha][user] = liste
+
+    return {alpha: evaluer(reco[alpha], verite) for alpha in alphas}
+
+# choisir alpha sur la validation (alpha = 1 : item-item seul, alpha = 0 : user-user seul)
+print("\nHybride sur la VALIDATION :")
+alphas = [0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, alphas)
+resultats_hybride = []
+for alpha in alphas:
+    score = resultats_alpha[alpha]["MAP@10"]
+    print("  alpha =", alpha, "| MAP@10 =", round(score, 5))
+    resultats_hybride.append({"alpha": alpha, "MAP@10": score})
+resultats_hybride = pd.DataFrame(resultats_hybride)
+meilleur_alpha = float(resultats_hybride.sort_values("MAP@10", ascending=False).iloc[0]["alpha"])
+print("Meilleur alpha :", meilleur_alpha)
+
+
+#  5. COMPARER LES MODÈLES SUR LE TEST (apprentissage = train + validation)
 
 print("\nComparaison sur le TEST :")
 resultats_test = []
@@ -180,8 +298,16 @@ resultats_test.append({"modele": "v2 + poids (demi_vie " + str(meilleure_demi_vi
 resultats_test.append({"modele": "v3 + TF-IDF (beta " + str(meilleur_beta) + ")",
                        **tester(train_et_validation, test, demi_vie=meilleure_demi_vie, beta=meilleur_beta)})
 if embeddings is not None:
-    resultats_test.append({"modele": "v4 + embeddings (gamma " + str(meilleur_gamma) + ")",
-                       **tester(train_et_validation, test, demi_vie=meilleure_demi_vie, beta=meilleur_beta, gamma=meilleur_gamma)})
+    nom_k = "tous" if meilleur_k is None else str(meilleur_k)
+    resultats_test.append({"modele": "v4 + embeddings (k " + nom_k + ", gamma " + str(meilleur_gamma) + ")",
+                       **tester(train_et_validation, test, demi_vie=meilleure_demi_vie, beta=meilleur_beta, gamma=meilleur_gamma, k=meilleur_k)})
+
+
+# user-user seul (alpha = 0) et hybride (meilleur alpha)
+resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [0, meilleur_alpha])
+resultats_test.append({"modele": "user-user (v10 Nathan)", **resultats_alpha_test[0]})
+resultats_test.append({"modele": "hybride v3 + user-user (alpha " + str(meilleur_alpha) + ")",
+                       **resultats_alpha_test[meilleur_alpha]})
 
 resultats_test = pd.DataFrame(resultats_test)
 print(resultats_test.round(4).to_string(index=False))
@@ -189,4 +315,6 @@ print(resultats_test.round(4).to_string(index=False))
 # sauvegarder pour le README
 resultats_validation.to_csv("experiments_validation.csv", index=False)
 resultats_test.to_csv("experiments.csv", index=False)
-print("\nrésultats sauvegardés dans experiments.csv et experiments_validation.csv")
+pd.DataFrame(resultats_embeddings).to_csv("experiments_embeddings.csv", index=False)
+resultats_hybride.to_csv("experiments_hybride.csv", index=False)
+print("\nrésultats sauvegardés dans experiments.csv, experiments_validation.csv, experiments_embeddings.csv et experiments_hybride.csv")

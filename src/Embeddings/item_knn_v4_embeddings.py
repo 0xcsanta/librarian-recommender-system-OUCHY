@@ -48,11 +48,11 @@ tfidf = TfidfVectorizer(stop_words=mots_vides, min_df=2)
 text_matrix = tfidf.fit_transform(items["text"])
 text_similarity = cosine_similarity(text_matrix, dense_output=False)
 
-beta = 0.5  # poids des emprunts, donc 0.5 pour le TF-IDF
+beta = 0.7  # poids des emprunts, donc 0.3 pour le TF-IDF
 similarity = beta * item_similarity + (1 - beta) * text_similarity
 
 # poids de chaque paire (user, livre) : pareil que la v2
-demi_vie = 180  # en jours
+demi_vie = 240  # en jours
 un_jour = 86400  # en secondes
 
 nb_emprunts = interactions.groupby(["u", "i"])["t"].count()
@@ -68,7 +68,7 @@ user_matrix = csr_matrix((paires["poids"], (paires["u"], paires["i"])), shape=(n
 # 3) NOUVEAU : un vecteur "profil" pour chaque user = somme des vecteurs de ses livres (avec les poids)
 user_profiles = user_matrix.dot(embeddings)  # users x 384
 
-gamma = 0.1  # poids des embeddings dans le score
+gamma = 0.05  # poids des embeddings dans le score
 
 top_populaires = interactions["i"].value_counts().index[:10].tolist()
 
