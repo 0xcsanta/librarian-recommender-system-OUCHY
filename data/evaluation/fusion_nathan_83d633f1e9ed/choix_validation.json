@@ -1,0 +1,39 @@
+{
+  "poids_user": 0.7,
+  "poids_item": 0.30000000000000004,
+  "selection": "validation globale 70/10/20",
+  "MAP_validation": 0.18213594090073748,
+  "user": {
+    "idf_alpha": 1,
+    "n_voisins": 100,
+    "puissance": 3,
+    "poids_soi": 1,
+    "demi_vie": 180,
+    "poids_embeddings": 0.1,
+    "demi_vie_embeddings": 180
+  },
+  "item": {
+    "beta_emprunts": 0.7,
+    "beta_tfidf": 0.3,
+    "demi_vie": 180
+  },
+  "fin_train_utc": "2024-01-11T14:18:51+00:00",
+  "fin_validation_utc": "2024-02-25T17:54:17+00:00",
+  "periodes_utc": {
+    "train": {
+      "debut": "2023-01-02T12:47:23+00:00",
+      "fin": "2024-01-11T14:18:51+00:00",
+      "n_lignes": 54934
+    },
+    "validation": {
+      "debut": "2024-01-11T14:20:47+00:00",
+      "fin": "2024-02-25T17:54:17+00:00",
+      "n_lignes": 7848
+    },
+    "test": {
+      "debut": "2024-02-25T19:45:12+00:00",
+      "fin": "2024-10-14T16:57:34+00:00",
+      "n_lignes": 15696
+    }
+  }
+}
