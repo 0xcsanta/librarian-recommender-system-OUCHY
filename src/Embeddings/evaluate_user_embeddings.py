@@ -1,4 +1,4 @@
-# Comparer la V10, les embeddings seuls et leurs combinaisons
+# User-user V10 et embeddings Sentence-Transformers de Clement
 
 import os
 import hashlib
@@ -9,7 +9,6 @@ import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.feature_extraction.text import TfidfTransformer
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.preprocessing import normalize
 
 
 def create_data_matrix(data, user_ids, item_ids, weight_column=None):
@@ -39,6 +38,7 @@ def predict_v10(binary_matrix, weighted_matrix):
     weights.setdiag(1.0)
     weights.eliminate_zeros()
 
+    # Garder les 500 meilleures similarites
     for row in range(weights.shape[0]):
         start, end = weights.indptr[row:row + 2]
 
@@ -50,15 +50,13 @@ def predict_v10(binary_matrix, weighted_matrix):
             weights.data[start + remove] = 0
 
     weights.eliminate_zeros()
+    weights.data = weights.data ** 3.0  # beta de la V10
 
-    # Beta de la V10
-    weights.data = weights.data ** 3.0
-
-    # Gamma de la V10
+    # Renforcer la contribution propre
     for row in range(weights.shape[0]):
         start, end = weights.indptr[row:row + 2]
         own = weights.indices[start:end] == row
-        weights.data[start:end][own] *= 3.0
+        weights.data[start:end][own] *= 3.0  # gamma de la V10
 
     predictions = weights.dot(weighted_matrix).tocsr()
 
@@ -98,12 +96,13 @@ def average_precision_at_k(actual, predicted, k=10):
         if item_id in actual and item_id not in seen:
             hits += 1
             score += hits / rank
+
         seen.add(item_id)
 
     return score / min(k, len(actual))
 
 
-# Mettre les scores CF et contenu sur une echelle comparable
+# Mettre les deux familles de scores sur une echelle comparable
 def normalize_scores(scores):
     values = np.maximum(
         np.asarray(scores, dtype=np.float64), 0
@@ -123,12 +122,13 @@ def save_progress(records, output_dir):
     save_csv(raw, output_dir / "scores_bruts.csv")
 
     ranking = raw.pivot(
-        index=["modele", "profil", "poids_embedding"],
+        index=["methode", "profil", "poids_embedding"],
         columns="train_fraction",
         values="MAP@10"
     ).reindex(columns=[0.7, 0.8]).dropna()
 
     ranking["moyenne"] = ranking[[0.7, 0.8]].mean(axis=1)
+
     ranking = ranking.rename(columns={
         0.7: "MAP_70_30",
         0.8: "MAP_80_20"
@@ -143,50 +143,116 @@ def save_progress(records, output_dir):
     return ranking
 
 
-mix_values = [0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0]
-profile_values = ["binaire", "frequence_recence"]
+# La V10 reste fixe ; seule l'utilisation des embeddings change
+addition_values = [
+    0.01, 0.03, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0
+]
+mix_values = [
+    0.01, 0.03, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75
+]
+half_life_values = [180, 365, 730]
 train_fractions = [0.7, 0.8]
 batch_size = 64
 
 interactions_path = Path("data/cleaned/interactions.csv")
 items_path = Path("data/cleaned/items.csv")
-index_path = Path("data/embeddings/index.csv")
+embeddings_path = Path("data/embeddings.npy")
+ids_path = Path("data/embeddings_item_ids.npy")
+
+if not embeddings_path.exists():
+    raise FileNotFoundError(
+        "Il manque data/embeddings.npy : "
+        "lance src/Embeddings/embeddings.py."
+    )
 
 interactions = pd.read_csv(interactions_path)
 items = pd.read_csv(items_path)
-index = pd.read_csv(index_path)
+vectors = np.load(embeddings_path, allow_pickle=False)
 
-catalogue_hash = hashlib.sha256(
-    items_path.read_bytes()
-).hexdigest()
+if not items["i"].is_unique:
+    raise ValueError("Les identifiants des livres doivent etre uniques.")
 
-if not index["catalogue_sha256"].eq(catalogue_hash).all():
+if (
+    vectors.ndim != 2
+    or vectors.shape[0] != len(items)
+    or vectors.shape[1] == 0
+):
     raise ValueError(
-        "Le catalogue a change : relance src/item_embeddings.py."
+        "La taille des embeddings ne correspond pas au catalogue."
     )
 
-# Reprendre uniquement des evaluations du meme script et des memes donnees
+if not np.isfinite(vectors).all():
+    raise ValueError(
+        "Les embeddings contiennent des valeurs non finies."
+    )
+
+# Le fichier de Clement suit l'ordre du CSV utilise pour le generer
+# Si un fichier d'identifiants est disponible, utiliser cette correspondance
+source_ids = (
+    np.load(ids_path, allow_pickle=False)
+    if ids_path.exists()
+    else items["i"].to_numpy()
+)
+
+source_ids = pd.Index(source_ids)
+item_ids = pd.Index(sorted(items["i"].unique()))
+
+if len(source_ids) != len(items) or not source_ids.is_unique:
+    raise ValueError(
+        "Les identifiants associes aux embeddings sont incorrects."
+    )
+
+order = source_ids.get_indexer(item_ids)
+
+if (order < 0).any():
+    raise ValueError(
+        "Certains livres du catalogue manquent dans les embeddings."
+    )
+
+vectors = vectors[order].astype(np.float32, copy=False)
+
+# Un dossier distinct si le script ou les donnees changent
 signature = hashlib.sha256()
 
 for path in [
-    Path(__file__), interactions_path, items_path, index_path
+    Path(__file__), interactions_path, items_path, embeddings_path
 ]:
     signature.update(path.read_bytes())
 
-for filename in index["path"]:
-    signature.update(Path(filename).read_bytes())
+if ids_path.exists():
+    signature.update(ids_path.read_bytes())
 
 output_dir = (
     Path("data/evaluation")
-    / f"hybride_embeddings_{signature.hexdigest()[:12]}"
+    / f"user_embeddings_clement_{signature.hexdigest()[:12]}"
 )
 output_dir.mkdir(parents=True, exist_ok=True)
 
 raw_path = output_dir / "scores_bruts.csv"
+
 key_columns = [
-    "train_fraction", "modele", "profil", "poids_embedding"
+    "train_fraction", "methode", "profil", "poids_embedding"
 ]
 
+profile_names = ["Binaire", "Frequence"] + [
+    f"Frequence_recence_{half_life}j"
+    for half_life in half_life_values
+]
+
+configs = [("V10", "CF", 0.0)]
+
+for name in profile_names:
+    configs.append(("Embeddings_seuls", name, 1.0))
+    configs.extend(
+        ("Addition", name, value)
+        for value in addition_values
+    )
+    configs.extend(
+        ("Melange_normalise", name, value)
+        for value in mix_values
+    )
+
+# Reprendre les evaluations deja sauvegardees
 if raw_path.exists():
     previous = pd.read_csv(raw_path, float_precision="round_trip")
     records = previous.to_dict("records")
@@ -196,24 +262,24 @@ if raw_path.exists():
 else:
     records, completed = [], set()
 
-n_configs = 1 + len(index) * len(profile_values) * len(mix_values)
-
-print(f"Grille : {n_configs} configurations sur 2 coupures")
+print(f"Grille : {len(configs)} configurations sur 2 coupures")
 print(
     f"Evaluations deja sauvegardees : "
-    f"{len(completed)}/{n_configs * 2}"
+    f"{len(completed)}/{len(configs) * 2}"
 )
 print(f"Dossier des resultats : {output_dir}")
 
 user_ids = pd.Index(sorted(interactions["u"].unique()))
-item_ids = pd.Index(sorted(items["i"].unique()))
 
 ordered = interactions.sort_values(["u", "t", "i"]).copy()
 time_rank = ordered.groupby("u")["t"].rank(method="dense", pct=True)
 n_timestamps = ordered.groupby("u")["t"].transform("nunique")
 
 for fraction in train_fractions:
-    if sum(key[0] == fraction for key in completed) == n_configs:
+    if all(
+        (fraction, *config) in completed
+        for config in configs
+    ):
         continue
 
     train_mask = (time_rank <= fraction) | (n_timestamps == 1)
@@ -242,6 +308,7 @@ for fraction in train_fractions:
         f"{len(ground_truth)} utilisateurs"
     )
 
+    # Profils construits uniquement avec les interactions d'apprentissage
     binary = create_data_matrix(train, user_ids, item_ids)
 
     pairs = train.groupby(["u", "i"]).agg(
@@ -250,24 +317,34 @@ for fraction in train_fractions:
     ).reset_index()
 
     age = (train["t"].max() - pairs["dernier"]) / 86400
-    pairs["poids"] = pairs["frequence"] * 0.5 ** (age / 730)
-
-    weighted = create_data_matrix(
-        pairs, user_ids, item_ids, "poids"
-    )
-
-    cf_predictions = predict_v10(binary, weighted)
 
     profile_matrices = {
-        "binaire": binary,
-        "frequence_recence": weighted
+        "Binaire": binary,
+        "Frequence": create_data_matrix(
+            pairs, user_ids, item_ids, "frequence"
+        )
     }
+
+    for half_life in half_life_values:
+        pairs["poids"] = (
+            pairs["frequence"] * 0.5 ** (age / half_life)
+        )
+
+        profile_matrices[
+            f"Frequence_recence_{half_life}j"
+        ] = create_data_matrix(
+            pairs, user_ids, item_ids, "poids"
+        )
+
+    cf_predictions = predict_v10(
+        binary, profile_matrices["Frequence_recence_730j"]
+    )
 
     popular = train["i"].value_counts().head(10).index.tolist()
     users = list(ground_truth)
     positions = user_ids.get_indexer(users)
 
-    # Evaluer la V10 seule comme reference
+    # Evaluer la V10 seule
     baseline_key = (fraction, "V10", "CF", 0.0)
 
     if baseline_key not in completed:
@@ -291,95 +368,80 @@ for fraction in train_fractions:
         completed.add(baseline_key)
         save_progress(records, output_dir)
 
-    for model_row in index.itertuples(index=False):
-        with np.load(model_row.path, allow_pickle=False) as saved:
-            if not np.array_equal(
-                saved["item_ids"], item_ids.to_numpy()
-            ):
-                raise ValueError(
-                    "Identifiants des embeddings incompatibles "
-                    "avec le catalogue."
-                )
+    for profile_name, profile_matrix in profile_matrices.items():
+        pending = [
+            config for config in configs
+            if config[1] == profile_name
+            and (fraction, *config) not in completed
+        ]
 
-            vectors = saved["vectors"]
+        if not pending:
+            continue
 
-        for profile_name, profile_matrix in profile_matrices.items():
-            pending = [
-                mix for mix in mix_values
-                if (
-                    fraction,
-                    model_row.modele,
-                    profile_name,
-                    mix
-                ) not in completed
-            ]
+        # Somme ponderee des embeddings des livres, comme chez Clement
+        user_profiles = profile_matrix.dot(vectors)
+        totals = {config: 0.0 for config in pending}
 
-            if not pending:
-                continue
+        for start in range(0, len(users), batch_size):
+            stop = min(start + batch_size, len(users))
+            batch_positions = positions[start:stop]
 
-            # Profil construit uniquement avec l'historique d'apprentissage
-            user_profiles = normalize(
-                profile_matrix.dot(vectors), norm="l2"
-            )
+            cf_scores = cf_predictions[batch_positions].toarray()
 
-            totals = {mix: 0.0 for mix in pending}
+            content_scores = user_profiles[
+                batch_positions
+            ].dot(vectors.T)
 
-            # Calculer par petits lots pour limiter la memoire utilisee
-            for start in range(0, len(users), batch_size):
-                stop = min(start + batch_size, len(users))
-                batch_positions = positions[start:stop]
+            cf_normalized = normalize_scores(cf_scores)
+            content_normalized = normalize_scores(content_scores)
 
-                cf_scores = normalize_scores(
-                    cf_predictions[batch_positions].toarray()
-                )
+            for offset, user in enumerate(users[start:stop]):
+                for config in pending:
+                    method, _, weight = config
 
-                # Produit scalaire de vecteurs normalises = similarite cosinus
-                content_scores = normalize_scores(
-                    user_profiles[batch_positions].dot(vectors.T)
-                )
+                    if method == "Embeddings_seuls":
+                        scores = content_scores[offset]
 
-                for offset, user in enumerate(users[start:stop]):
-                    for mix in pending:
+                    elif method == "Addition":
                         scores = (
-                            (1 - mix) * cf_scores[offset]
-                            + mix * content_scores[offset]
+                            cf_scores[offset]
+                            + weight * content_scores[offset]
                         )
 
-                        predicted = recommend(
-                            scores, item_ids, popular
+                    else:
+                        scores = (
+                            (1 - weight) * cf_normalized[offset]
+                            + weight * content_normalized[offset]
                         )
 
-                        totals[mix] += average_precision_at_k(
-                            ground_truth[user], predicted
-                        )
+                    predicted = recommend(
+                        scores, item_ids, popular
+                    )
 
-            for mix, total in totals.items():
-                key = (
-                    fraction,
-                    model_row.modele,
-                    profile_name,
-                    mix
-                )
+                    totals[config] += average_precision_at_k(
+                        ground_truth[user], predicted
+                    )
 
-                record = dict(zip(key_columns, key))
-                record["MAP@10"] = total / len(users)
+        for config, total in totals.items():
+            key = (fraction, *config)
+            record = dict(zip(key_columns, key))
+            record["MAP@10"] = total / len(users)
 
-                records.append(record)
-                completed.add(key)
+            records.append(record)
+            completed.add(key)
 
-            save_progress(records, output_dir)
+        save_progress(records, output_dir)
 
-            print(
-                f"{len(completed)}/{n_configs * 2} sauvegardees | "
-                f"coupe={fraction:.0%}, {model_row.modele}, "
-                f"profil={profile_name}"
-            )
+        print(
+            f"{len(completed)}/{len(configs) * 2} sauvegardees | "
+            f"coupe={fraction:.0%}, profil={profile_name}"
+        )
 
 results = save_progress(records, output_dir)
 
 print("\nReference V10 :")
 print(
-    results.loc[results["modele"] == "V10"]
+    results.loc[results["methode"] == "V10"]
     .round(5).to_string(index=False)
 )
 
