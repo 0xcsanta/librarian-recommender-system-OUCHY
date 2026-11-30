@@ -4,6 +4,7 @@
 
 # Kaggle datasets - do not publish
 data/raw/
+data/enrichi/
 *.csv
 
 # Keep the experiment results (aggregated metrics only)
