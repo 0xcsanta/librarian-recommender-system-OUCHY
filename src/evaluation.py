@@ -201,61 +201,92 @@ if embeddings is not None:
     print("Meilleur : k =", "tous" if meilleur_k is None else meilleur_k, "| gamma =", meilleur_gamma)
 #  4 bis. HYBRIDE ITEM-ITEM + USER-USER
 # item-item : notre meilleure version (v3 : emprunts + TF-IDF, sans embeddings)
-# user-user : la meilleure version de Nathan (src/user-user/user_knn_v10.py), avec ses réglages
-idf_alpha = 1.0     # puissance de l'IDF sur les profils
-n_voisins = 500     # nb de users voisins gardés
-puissance = 3.0     # "beta" de Nathan : renforce les fortes similarités
-demi_vie_user = 730
-poids_soi = 3.0     # "gamma" de Nathan : poids du user lui-même
+# user-user : les versions de Nathan, avec leurs réglages
+# - hybride v1 : user_knn_v10 (réglé avec l'ancien split par user)
+# - hybride v2 : user_knn_v12_embeddings (réglé sur la date commune, avec embeddings)
+reglages_v10 = {
+    "idf_alpha": 1.0,         # puissance de l'IDF sur les profils
+    "n_voisins": 500,         # nb de users voisins gardés
+    "puissance": 3.0,         # "beta" de Nathan : renforce les fortes similarités
+    "demi_vie_user": 730,
+    "poids_soi": 3.0,         # "gamma" de Nathan : poids du user lui-même
+    "poids_embedding": 0,     # pas d'embeddings
+    "demi_vie_embeddings": 180,
+}
+reglages_v12 = {
+    "idf_alpha": 1.0,
+    "n_voisins": 100,
+    "puissance": 3.0,
+    "demi_vie_user": 180,
+    "poids_soi": 1.0,
+    "poids_embedding": 0.10,  # 0.9 x user-user + 0.1 x embeddings
+    "demi_vie_embeddings": 180,
+}
 
-# similarité entre users (cosinus sur les profils 0/1 pondérés par l'IDF), comme user_knn_v10
-def preparer_user_knn(apprentissage):
+# diviser un score par son max (les scores négatifs passent à 0), pour avoir des scores entre 0 et 1
+def normaliser(scores):
+    scores = np.maximum(scores, 0)
+    if scores.max() > 0:
+        scores = scores / scores.max()
+    return scores
+
+# similarité entre users (cosinus sur les profils 0/1 pondérés par l'IDF), comme user_knn_v10 / v12
+def preparer_user_knn(apprentissage, reglages):
     data_matrix = create_data_matrix(apprentissage)
     idf = TfidfTransformer(norm=None)
     idf.fit(data_matrix.copy())
-    idf_matrix = data_matrix.multiply(idf.idf_ ** idf_alpha).tocsr()
+    idf_matrix = data_matrix.multiply(idf.idf_ ** reglages["idf_alpha"]).tocsr()
     user_similarity = cosine_similarity(idf_matrix, dense_output=False)
     user_similarity.setdiag(1.0)
     user_similarity = user_similarity.tocsr()
     user_similarity.eliminate_zeros()
-    weighted_matrix = create_user_matrix(apprentissage, demi_vie_user)  # nb d'emprunts x récence
-    return user_similarity, weighted_matrix
+    weighted_matrix = create_user_matrix(apprentissage, reglages["demi_vie_user"])        # nb d'emprunts x récence
+    profile_matrix = create_user_matrix(apprentissage, reglages["demi_vie_embeddings"])  # pour les embeddings (v12)
+    return user_similarity, weighted_matrix, profile_matrix
 
-# score user-user d'un user, comme user_knn_v10
+# score user-user d'un user, comme user_knn_v10 / v12
 # (on ne divise pas par la somme des similarités : on divise ensuite par le max, ça revient au même)
-def score_user_knn(user, user_similarity, weighted_matrix):
+def score_user_knn(user, user_similarity, weighted_matrix, profile_matrix, reglages):
     similarity_row = user_similarity.getrow(user)
-    if similarity_row.nnz > n_voisins:  # garder les n_voisins plus similaires
-        a_enlever = np.argsort(-similarity_row.data, kind="stable")[n_voisins:]
+    if similarity_row.nnz > reglages["n_voisins"]:  # garder les n_voisins plus similaires
+        a_enlever = np.argsort(-similarity_row.data, kind="stable")[reglages["n_voisins"]:]
         similarity_row.data[a_enlever] = 0
         similarity_row.eliminate_zeros()
-    similarity_row.data = similarity_row.data ** puissance
-    similarity_row.data[similarity_row.indices == user] *= poids_soi
-    return similarity_row.dot(weighted_matrix).toarray()[0]
+    similarity_row.data = similarity_row.data ** reglages["puissance"]
+    similarity_row.data[similarity_row.indices == user] *= reglages["poids_soi"]
+    score = similarity_row.dot(weighted_matrix).toarray()[0]
+
+    # v12 : on ajoute les embeddings (profil du user = somme pondérée des vecteurs de ses livres)
+    p = reglages["poids_embedding"]
+    if p > 0:
+        profil = profile_matrix[user].dot(embeddings)[0]
+        score_contenu = embeddings.dot(profil)  # cosinus entre chaque livre et le profil
+        score = (1 - p) * normaliser(score) + p * normaliser(score_contenu)
+    return score
 
 # chaque score est divisé par son max (sinon les deux ne sont pas à la même échelle),
 # puis : alpha x item + (1 - alpha) x user. On calcule tous les alpha d'un coup.
-def tester_hybride(apprentissage, cible, demi_vie, beta, alphas):
+# poids_relecture (hybride v3) : multiplie le score des livres que le user a déjà empruntés
+# (< 1 : moins de relectures recommandées, > 1 : plus, 1 : comme avant)
+def tester_hybride(apprentissage, cible, demi_vie, beta, alphas, reglages, poids_relecture=1.0):
     data_matrix = create_data_matrix(apprentissage)
     item_similarity = cosine_similarity(data_matrix.T, dense_output=False)
     similarity = beta * item_similarity + (1 - beta) * text_similarity
     user_matrix = create_user_matrix(apprentissage, demi_vie)
-    user_similarity, weighted_matrix = preparer_user_knn(apprentissage)
+    user_similarity, weighted_matrix, profile_matrix = preparer_user_knn(apprentissage, reglages)
 
     populaires = apprentissage["i"].value_counts().index[:10].tolist()
     verite = cible.groupby("u")["i"].apply(set).to_dict()
 
     reco = {alpha: {} for alpha in alphas}
     for user in verite:
-        score_item = user_matrix[user].dot(similarity).toarray()[0]
-        score_user = score_user_knn(user, user_similarity, weighted_matrix)
-        if score_item.max() > 0:
-            score_item = score_item / score_item.max()
-        if score_user.max() > 0:
-            score_user = score_user / score_user.max()
+        score_item = normaliser(user_matrix[user].dot(similarity).toarray()[0])
+        score_user = normaliser(score_user_knn(user, user_similarity, weighted_matrix, profile_matrix, reglages))
+        deja_lus = data_matrix[user].indices  # livres déjà empruntés par ce user
 
         for alpha in alphas:
             scores = alpha * score_item + (1 - alpha) * score_user
+            scores[deja_lus] *= poids_relecture
             liste = [i for i in np.argsort(-scores)[:10] if scores[i] > 0]
             for i in populaires:
                 if len(liste) < 10 and i not in liste:
@@ -265,17 +296,48 @@ def tester_hybride(apprentissage, cible, demi_vie, beta, alphas):
     return {alpha: evaluer(reco[alpha], verite) for alpha in alphas}
 
 # choisir alpha sur la validation (alpha = 1 : item-item seul, alpha = 0 : user-user seul)
-print("\nHybride sur la VALIDATION :")
-alphas = [0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, alphas)
+alphas = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+versions_hybride = {"v1 (user-user v10)": reglages_v10}
+if embeddings is not None:
+    versions_hybride["v2 (user-user v12 + embeddings)"] = reglages_v12
+
 resultats_hybride = []
-for alpha in alphas:
-    score = resultats_alpha[alpha]["MAP@10"]
-    print("  alpha =", alpha, "| MAP@10 =", round(score, 5))
-    resultats_hybride.append({"alpha": alpha, "MAP@10": score})
+meilleur_alpha = {}
+for version, reglages in versions_hybride.items():
+    print("\nHybride", version, "sur la VALIDATION :")
+    resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, alphas, reglages)
+    meilleur_score = -1
+    for alpha in alphas:
+        score = resultats_alpha[alpha]["MAP@10"]
+        print("  alpha =", alpha, "| MAP@10 =", round(score, 5))
+        resultats_hybride.append({"version": version, "alpha": alpha, "poids_relecture": 1.0, "MAP@10": score})
+        if score > meilleur_score:
+            meilleur_score = score
+            meilleur_alpha[version] = alpha
+    print("Meilleur alpha :", meilleur_alpha[version])
+
+# hybride v3 = hybride v2 + poids_relecture, choisi avec alpha sur la validation
+meilleur_relecture = 1.0
+if embeddings is not None:
+    print("\nHybride v3 (v2 + poids_relecture) sur la VALIDATION :")
+    meilleur_score = -1
+    # les livres déjà lus sont presque toujours devant les autres : au-dessus de 1, rien ne change
+    for poids_relecture in [0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0]:
+        resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, alphas,
+                                         reglages_v12, poids_relecture)
+        for alpha in alphas:
+            score = resultats_alpha[alpha]["MAP@10"]
+            resultats_hybride.append({"version": "v3 (v2 + poids_relecture)", "alpha": alpha,
+                                      "poids_relecture": poids_relecture, "MAP@10": score})
+            if score > meilleur_score:
+                meilleur_score = score
+                meilleur_alpha["v3"] = alpha
+                meilleur_relecture = poids_relecture
+        meilleur_ici = max(resultats_alpha, key=lambda a: resultats_alpha[a]["MAP@10"])
+        print("  poids_relecture =", poids_relecture, "| meilleur alpha =", meilleur_ici,
+              "| MAP@10 =", round(resultats_alpha[meilleur_ici]["MAP@10"], 5))
+    print("Meilleur : alpha =", meilleur_alpha["v3"], "| poids_relecture =", meilleur_relecture)
 resultats_hybride = pd.DataFrame(resultats_hybride)
-meilleur_alpha = float(resultats_hybride.sort_values("MAP@10", ascending=False).iloc[0]["alpha"])
-print("Meilleur alpha :", meilleur_alpha)
 
 
 #  5. COMPARER LES MODÈLES SUR LE TEST (apprentissage = train + validation)
@@ -303,11 +365,20 @@ if embeddings is not None:
                        **tester(train_et_validation, test, demi_vie=meilleure_demi_vie, beta=meilleur_beta, gamma=meilleur_gamma, k=meilleur_k)})
 
 
-# user-user seul (alpha = 0) et hybride (meilleur alpha)
-resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [0, meilleur_alpha])
-resultats_test.append({"modele": "user-user (v10 Nathan)", **resultats_alpha_test[0]})
-resultats_test.append({"modele": "hybride v3 + user-user (alpha " + str(meilleur_alpha) + ")",
-                       **resultats_alpha_test[meilleur_alpha]})
+# pour chaque version : user-user seul (alpha = 0) et hybride (meilleur alpha)
+for version, reglages in versions_hybride.items():
+    alpha = meilleur_alpha[version]
+    resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [0, alpha], reglages)
+    resultats_test.append({"modele": "user-user seul, " + version, **resultats_alpha_test[0]})
+    resultats_test.append({"modele": "hybride " + version + " (alpha " + str(alpha) + ")",
+                           **resultats_alpha_test[alpha]})
+
+if embeddings is not None:
+    alpha = meilleur_alpha["v3"]
+    resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [alpha],
+                                          reglages_v12, meilleur_relecture)
+    resultats_test.append({"modele": "hybride v3 (alpha " + str(alpha) + ", relecture " + str(meilleur_relecture) + ")",
+                           **resultats_alpha_test[alpha]})
 
 resultats_test = pd.DataFrame(resultats_test)
 print(resultats_test.round(4).to_string(index=False))
