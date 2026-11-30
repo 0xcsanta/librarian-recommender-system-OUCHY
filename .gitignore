@@ -8,7 +8,7 @@ data/raw/
 
 # Keep the experiment results (aggregated metrics only)
 !experiments.csv
-
+!experiments_validation.csv
 # 2. Python virtual environments
 .venv/
 venv/
