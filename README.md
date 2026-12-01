@@ -475,8 +475,6 @@ Le libraire se retourne, recule vers les rayons et s'arrête un instant pour che
 
 Pour lancer l'application, voir la section 16.
 
-![La librairie et les dix recommandations affichées pour le lecteur 112](docs/demo-streamlit.png)
-
 ---
 
 ## 16. Lancer le projet
@@ -511,6 +509,8 @@ python "src/merge user item/hybride_v2.py"               # submission/hybride_v2
 # application
 python -m pip install streamlit
 python -m streamlit run app/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+```
+
 Ouvrir [127.0.0.1:8501](http://127.0.0.1:8501) dans le navigateur. Pour tester uniquement le site, il suffit d'avoir le catalogue nettoyé, le CSV de la fusion et les images de `app/assets/`.
 
 ---
