@@ -19,7 +19,7 @@ n_items = len(items)
 un_jour = 86400  # en secondes
 
 
-# 1. SPLIT 70 / 10 / 20 PAR USER ET PAR DATE (comme la Task 1 du lab) 
+# SPLIT 70 / 10 / 20 PAR USER ET PAR DATE (comme la Task 1 du lab) 
 
 interactions = interactions.sort_values(["u", "t"])
 interactions["pct_rank"] = interactions["t"].rank(pct=True)  # même date de coupure pour tout le monde (comme Kaggle)
@@ -32,7 +32,7 @@ train_et_validation = interactions[interactions["pct_rank"] <= 0.8]
 print("train :", len(train), "| validation :", len(validation), "| test :", len(test))
 
 
-#2. LES BRIQUES DU MODÈLE (les mêmes que dans item_knn_v3)
+# LES BRIQUES DU MODÈLE (les mêmes que dans item_knn_v3)
 
 # matrice user-item : 1 si le user a emprunté le livre, 0 sinon
 def create_data_matrix(data):
@@ -60,8 +60,23 @@ mots_vides = [
     "und", "der", "die", "das", "den", "dem", "ein", "eine", "im", "zu", "von",
     "mit", "für", "auf", "aus", "zur", "zum",
 ]
-tfidf = TfidfVectorizer(stop_words=mots_vides, min_df=2)
-text_similarity = cosine_similarity(tfidf.fit_transform(items["text"]), dense_output=False)
+# similarité entre livres par le texte : TF-IDF + cosinus
+def similarite_du_texte(texte):
+    tfidf = TfidfVectorizer(stop_words=mots_vides, min_df=2)
+    return cosine_similarity(tfidf.fit_transform(texte), dense_output=False)
+
+text_similarity = similarite_du_texte(items["text"])  # texte de base
+
+# textes enrichis (Open Library, LLM), comparés en 4 ter
+textes = {"texte de base": items["text"]}
+if os.path.exists("data/enrichi/items_enrichis.csv"):
+    open_library = pd.read_csv("data/enrichi/items_enrichis.csv").fillna("")
+    textes["+ sujets Open Library"] = items["text"] + " " + open_library["ol_sujets"]
+    textes["+ sujets et résumés Open Library"] = textes["+ sujets Open Library"] + " " + open_library["ol_description"]
+    if os.path.exists("data/enrichi/items_llm.csv"):
+        llm = pd.read_csv("data/enrichi/items_llm.csv").fillna("")
+        textes["+ sujets Open Library + LLM"] = (textes["+ sujets Open Library"] + " " +
+                                                 llm["llm_genre"] + " " + llm["llm_themes"])
 
 # embeddings (seulement si src/embeddings.py a été lancé)
 if os.path.exists("data/embeddings.npy"):
@@ -75,7 +90,7 @@ else:
 if embeddings is not None:
     plus_proches = np.zeros((n_items, 100), dtype=int)  # numéros des 100 voisins
     similarites = np.zeros((n_items, 100))              # leur similarité
-    for debut in range(0, n_items, 1000):  # par paquets de 1000 livres (la matrice entière ferait ~1 Go)
+    for debut in range(0, n_items, 1000):  # par paquets de 1000 livres 
         sim = embeddings[debut:debut + 1000].dot(embeddings.T)  # cosinus (embeddings déjà normalisés)
         ordre = np.argsort(-sim, axis=1)[:, :100]               # du plus proche au moins proche
         plus_proches[debut:debut + 1000] = ordre
@@ -113,7 +128,7 @@ def recommander(users, user_matrix, similarity, populaires, gamma=0, profils=Non
     return reco
 
 
-# 3. LES MÉTRIQUES DU COURS 
+# LES MÉTRIQUES DU COURS 
 
 def evaluer(reco, verite):
     ap, precision, recall, hit, mrr = [], [], [], [], []
@@ -162,7 +177,7 @@ def tester(apprentissage, cible, demi_vie=None, beta=1.0, gamma=0, k=None):
     return evaluer(reco, verite)
 
 
-#  4. CHOISIR LES RÉGLAGES SUR LA VALIDATION 
+#  CHOISIR LES RÉGLAGES SUR LA VALIDATION 
 
 print("\nRéglages testés sur la VALIDATION (apprentissage = train) :")
 resultats_validation = []
@@ -199,7 +214,7 @@ if embeddings is not None:
                 meilleur_gamma = gamma
                 meilleur_k = k
     print("Meilleur : k =", "tous" if meilleur_k is None else meilleur_k, "| gamma =", meilleur_gamma)
-#  4 bis. HYBRIDE ITEM-ITEM + USER-USER
+#  HYBRIDE ITEM-ITEM + USER-USER
 # item-item : notre meilleure version (v3 : emprunts + TF-IDF, sans embeddings)
 # user-user : les versions de Nathan, avec leurs réglages
 # - hybride v1 : user_knn_v10 (réglé avec l'ancien split par user)
@@ -264,14 +279,79 @@ def score_user_knn(user, user_similarity, weighted_matrix, profile_matrix, regla
         score = (1 - p) * normaliser(score) + p * normaliser(score_contenu)
     return score
 
+# HYBRIDE V4 : chance qu'un livre déjà emprunté soit repris
+# selon l'âge du dernier emprunt (cases de jours, cycle de 112 j) et le nb d'emprunts (1 à 4+)
+
+limites_age = [30, 60, 90, 130, 180, 365, 730]  # en jours
+
+# case 0 = moins de 30 j, ..., case 7 = plus de 730 j
+def case_age(age_jours):
+    case = 0
+    for limite in limites_age:
+        if age_jours >= limite:
+            case += 1
+    return case
+
+# nb d'emprunts et âge du dernier emprunt de chaque paire (user, livre)
+def historique(data):
+    nb_emprunts = data.groupby(["u", "i"])["t"].count()
+    dernier = data.groupby(["u", "i"])["t"].max()
+    paires = pd.DataFrame({"nb_emprunts": nb_emprunts, "dernier": dernier}).reset_index()
+    paires["age_jours"] = (data["t"].max() - paires["dernier"]) / un_jour
+    return paires
+
+# taux de reprise : on coupe les derniers jours et on compte ce qui est repris après
+def apprendre_taux(apprentissage, fenetre=45):
+    coupure = apprentissage["t"].max() - fenetre * un_jour
+    avant = apprentissage[apprentissage["t"] <= coupure]
+    apres = apprentissage[apprentissage["t"] > coupure]
+    actifs = set(apres["u"])
+    repris = set(zip(apres["u"], apres["i"]))
+
+    paires = historique(avant)
+    nb_paires = {}
+    nb_reprises = {}
+    for u, i, nb, age in zip(paires["u"], paires["i"], paires["nb_emprunts"], paires["age_jours"]):
+        if u not in actifs:
+            continue
+        cle = (case_age(age), min(nb, 4))
+        nb_paires[cle] = nb_paires.get(cle, 0) + 1
+        if (u, i) in repris:
+            nb_reprises[cle] = nb_reprises.get(cle, 0) + 1
+
+    taux = {}
+    for cle in nb_paires:
+        taux[cle] = nb_reprises.get(cle, 0) / nb_paires[cle]
+    return taux
+
+# tableau des taux en %
+def afficher_taux(taux):
+    noms = ["0-30 j", "30-60 j", "60-90 j", "90-130 j", "130-180 j", "180-365 j", "1-2 ans", "+2 ans"]
+    tableau = pd.DataFrame(0.0, index=noms, columns=["1 emprunt", "2", "3", "4 ou plus"])
+    for (case, nb), valeur in taux.items():
+        tableau.iloc[case, nb - 1] = round(100 * valeur, 1)
+    print(tableau.to_string())
+
 # chaque score est divisé par son max (sinon les deux ne sont pas à la même échelle),
 # puis : alpha x item + (1 - alpha) x user. On calcule tous les alpha d'un coup.
 # poids_relecture (hybride v3) : multiplie le score des livres que le user a déjà empruntés
 # (< 1 : moins de relectures recommandées, > 1 : plus, 1 : comme avant)
-def tester_hybride(apprentissage, cible, demi_vie, beta, alphas, reglages, poids_relecture=1.0):
+# similarite_texte : texte enrichi (4 ter) ; taux, poids_taux : bonus de l'hybride v4
+def tester_hybride(apprentissage, cible, demi_vie, beta, alphas, reglages, poids_relecture=1.0, similarite_texte=None,
+                   taux=None, poids_taux=0):
+    if similarite_texte is None:
+        similarite_texte = text_similarity
+
+    # hybride v4 : chance de chaque paire (user, livre)
+    chance = {}
+    if taux is not None:
+        paires = historique(apprentissage)
+        for u, i, nb, age in zip(paires["u"], paires["i"], paires["nb_emprunts"], paires["age_jours"]):
+            chance[(int(u), int(i))] = taux.get((case_age(age), min(nb, 4)), 0)
+
     data_matrix = create_data_matrix(apprentissage)
     item_similarity = cosine_similarity(data_matrix.T, dense_output=False)
-    similarity = beta * item_similarity + (1 - beta) * text_similarity
+    similarity = beta * item_similarity + (1 - beta) * similarite_texte
     user_matrix = create_user_matrix(apprentissage, demi_vie)
     user_similarity, weighted_matrix, profile_matrix = preparer_user_knn(apprentissage, reglages)
 
@@ -287,6 +367,9 @@ def tester_hybride(apprentissage, cible, demi_vie, beta, alphas, reglages, poids
         for alpha in alphas:
             scores = alpha * score_item + (1 - alpha) * score_user
             scores[deja_lus] *= poids_relecture
+            if taux is not None:
+                for i in deja_lus:
+                    scores[i] = scores[i] + poids_taux * chance[(int(user), int(i))]
             liste = [i for i in np.argsort(-scores)[:10] if scores[i] > 0]
             for i in populaires:
                 if len(liste) < 10 and i not in liste:
@@ -340,7 +423,50 @@ if embeddings is not None:
 resultats_hybride = pd.DataFrame(resultats_hybride)
 
 
-#  5. COMPARER LES MODÈLES SUR LE TEST (apprentissage = train + validation)
+#  4 ter. TEXTE DE BASE OU ENRICHI ? (mêmes réglages que l'hybride v2)
+resultats_texte = []
+if embeddings is not None:
+    alpha_v2 = meilleur_alpha["v2 (user-user v12 + embeddings)"]
+    print("\nTexte du TF-IDF sur la VALIDATION (hybride v2, alpha =", alpha_v2, ") :")
+    for nom, texte in textes.items():
+        resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, [alpha_v2],
+                                         reglages_v12, similarite_texte=similarite_du_texte(texte))
+        score = resultats_alpha[alpha_v2]["MAP@10"]
+        print("  ", nom, "| MAP@10 =", round(score, 5))
+        resultats_texte.append({"texte": nom, "MAP@10 validation": score})
+
+
+#  4 quater. HYBRIDE V4 = HYBRIDE V2 + CHANCE D'ÊTRE REPRIS (piste A)
+# taux appris sur train, poids_taux et alpha choisis sur la validation (poids 0 = hybride v2)
+# bonus ajouté (pas multiplié) : sinon les livres déjà lus passent derrière les autres
+resultats_v4 = []
+meilleur_poids_taux = 0
+if embeddings is not None:
+    taux_train = apprendre_taux(train)
+    print("\nChance d'être repris (apprise sur train) :")
+    afficher_taux(taux_train)
+
+    print("\nHybride v4 (v2 + chance d'être repris) sur la VALIDATION :")
+    meilleur_score = -1
+    for poids_taux in [0, 0.5, 1, 2, 5]:
+        resultats_alpha = tester_hybride(train, validation, meilleure_demi_vie, meilleur_beta, alphas, reglages_v12,
+                                         taux=taux_train, poids_taux=poids_taux)
+        meilleur_ici = 0
+        for alpha in alphas:
+            score = resultats_alpha[alpha]["MAP@10"]
+            resultats_v4.append({"poids_taux": poids_taux, "alpha": alpha, "MAP@10": score})
+            if score > resultats_alpha[meilleur_ici]["MAP@10"]:
+                meilleur_ici = alpha
+            if score > meilleur_score:
+                meilleur_score = score
+                meilleur_alpha["v4"] = alpha
+                meilleur_poids_taux = poids_taux
+        print("  poids_taux =", poids_taux, "| meilleur alpha =", meilleur_ici,
+              "| MAP@10 =", round(resultats_alpha[meilleur_ici]["MAP@10"], 5))
+    print("Meilleur : alpha =", meilleur_alpha["v4"], "| poids_taux =", meilleur_poids_taux)
+
+
+#  COMPARER LES MODÈLES SUR LE TEST (apprentissage = train + validation)
 
 print("\nComparaison sur le TEST :")
 resultats_test = []
@@ -380,6 +506,25 @@ if embeddings is not None:
     resultats_test.append({"modele": "hybride v3 (alpha " + str(alpha) + ", relecture " + str(meilleur_relecture) + ")",
                            **resultats_alpha_test[alpha]})
 
+# hybride v2 avec les textes enrichis
+if embeddings is not None:
+    alpha_v2 = meilleur_alpha["v2 (user-user v12 + embeddings)"]
+    for nom, texte in textes.items():
+        if nom != "texte de base":
+            resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [alpha_v2],
+                                                  reglages_v12, similarite_texte=similarite_du_texte(texte))
+            resultats_test.append({"modele": "hybride v2, " + nom, **resultats_alpha_test[alpha_v2]})
+
+# hybride v4 : taux réappris sur train + validation, fenêtre = durée du test (231 j)
+if embeddings is not None:
+    alpha = meilleur_alpha["v4"]
+    duree_test = round((test["t"].max() - test["t"].min()) / un_jour)
+    taux_test = apprendre_taux(train_et_validation, fenetre=duree_test)
+    resultats_alpha_test = tester_hybride(train_et_validation, test, meilleure_demi_vie, meilleur_beta, [alpha], reglages_v12,
+                                          taux=taux_test, poids_taux=meilleur_poids_taux)
+    resultats_test.append({"modele": "hybride v4 (alpha " + str(alpha) + ", poids_taux " + str(meilleur_poids_taux) + ")",
+                           **resultats_alpha_test[alpha]})
+
 resultats_test = pd.DataFrame(resultats_test)
 print(resultats_test.round(4).to_string(index=False))
 
@@ -388,4 +533,7 @@ resultats_validation.to_csv("experiments_item_validation.csv", index=False)
 resultats_test.to_csv("experiments_item.csv", index=False)
 pd.DataFrame(resultats_embeddings).to_csv("experiments_item_embeddings.csv", index=False)
 resultats_hybride.to_csv("experiments_hybride.csv", index=False)
-print("\nrésultats sauvegardés dans experiments_item.csv, experiments_item_validation.csv, experiments_item_embeddings.csv et experiments_hybride.csv")
+pd.DataFrame(resultats_texte).to_csv("experiments_texte.csv", index=False)
+pd.DataFrame(resultats_v4).to_csv("experiments_hybride_v4.csv", index=False)
+print("\nrésultats sauvegardés dans experiments_item.csv, experiments_item_validation.csv, experiments_item_embeddings.csv,",
+      "experiments_hybride.csv, experiments_texte.csv et experiments_hybride_v4.csv")

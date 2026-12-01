@@ -16,6 +16,9 @@ data/enrichi/
 !experiments_item_validation.csv
 !experiments_item_embeddings.csv
 !experiments_hybride.csv
+!experiments_texte.csv
+!experiments_hybride_v4.csv
+!experiments_association.csv
 # 2. Python virtual environments
 .venv/
 venv/
