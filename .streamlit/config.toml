@@ -1,0 +1,4 @@
+# thème clair pour l'application (sinon les champs sont noirs si l'ordinateur est en mode sombre)
+[theme]
+base = "light"
+primaryColor = "#8a5a2b"

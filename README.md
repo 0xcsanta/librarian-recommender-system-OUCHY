@@ -388,6 +388,24 @@ On a refait les réglages avec une validation de 5 mois au lieu de 45 jours, pou
 ### 10.5 Clustering
 Non testé pour le score : un groupe de lecteurs est plus grossier que leurs 100 plus proches voisins. Il peut servir à décrire des profils de lecteurs dans l'application.
 
+### 10.6 Des modèles d'embeddings plus gros
+Scripts : `src/Embeddings/embeddings_grand.py` (calcul) et `src/evaluation_embeddings.py` (comparaison).
+
+On a remplacé MiniLM par deux modèles multilingues plus gros. Le reste de l'hybride v2 ne change pas, on teste seulement le poids des embeddings dans le user-user. Version « enrichie » : on ajoute au texte les sujets et résumés Open Library et les thèmes du LLM. Les embeddings comprennent mieux les phrases que le TF-IDF, donc c'est là que les résumés avaient une chance de servir.
+
+| Embeddings | Nombres par livre | Taille du modèle | Hybride (val.) | Hybride (test) |
+|---|---|---|---|---|
+| **MiniLM (gardé)** | 384 | ≈ 0.5 Go | **0.1820** | **0.1129** |
+| mpnet | 768 | ≈ 1 Go | 0.1822 | 0.1127 |
+| bge-m3 | 1024 | ≈ 2.3 Go | 0.1823 | 0.1128 |
+| bge-m3, texte enrichi | 1024 | ≈ 2.3 Go | 0.1821 | 0.1126 |
+
+(Tous avec un poids de 0.1. Avec des poids de 0.2 ou 0.3, les résultats sont du même ordre.)
+
+**Aucun gain** : les écarts sont de ±0.0003, c'est du bruit. Les gros modèles gagnent un tout petit peu en validation et perdent un tout petit peu en test. Dans le user-user seul, ils font même un peu moins bien en validation : 0.1790 à 0.1799, contre 0.1803 avec MiniLM. Tous les chiffres sont dans `experiments/experiments_embeddings_modeles.csv`.
+
+Les embeddings ne pèsent que 10 % du score user-user, et 90 % du score vient des livres déjà lus. Mieux comprendre le texte des livres ne change donc presque pas le top 10. On garde le plus petit modèle : il fait aussi bien, et il est plus rapide et plus sobre (section 13).
+
 ---
 
 ## 11. Ce qui n'a pas marché
@@ -406,6 +424,7 @@ Non testé pour le score : un groupe de lecteurs est plus grossier que leurs 100
 | Enrichissement Open Library et LLM | pas de gain (section 9.3) |
 | Table de taux de ré-emprunt (piste A) | gain en validation seulement (section 10.2) |
 | Règles d'association | pas de gain (section 10.3) |
+| Modèles d'embeddings plus gros (mpnet, bge-m3), avec ou sans texte enrichi | pas de gain (section 10.6) |
 
 ---
 
@@ -439,6 +458,7 @@ Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API paya
 |---|---|---|---|
 | Nettoyage (`cleaning.py`) | une fois | quelques secondes | 0 $ |
 | Embeddings (`embeddings.py`) | une fois | environ 5 min | 0 $ |
+| Embeddings plus gros (`embeddings_grand.py`) | une fois par modèle | environ 3 min par modèle sur la puce du Mac, plus le téléchargement (≈ 1 Go pour mpnet, ≈ 2.3 Go pour bge-m3) | 0 $ |
 | Open Library | une fois | environ 7 800 requêtes (≈ 720 paquets de 50 ISBN + 7 066 œuvres), 1 s d'attente entre chaque, quelques heures | 0 $ |
 | LLM local (gemma4:12b) | une fois | 1 633 livres, 54 min, 482 368 tokens lus et 75 334 tokens écrits | 0 $ (électricité seulement) |
 | Évaluation complète (`evaluation.py`) | à chaque essai | quelques minutes ; un passage validation + test de l'hybride ≈ 27 s | 0 $ |
@@ -446,7 +466,7 @@ Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API paya
 
 **Choix pour la sobriété :**
 - On utilise des matrices creuses.
-- Le petit modèle d'embeddings (MiniLM, 384 dimensions) tourne sur le processeur.
+- On garde le petit modèle d'embeddings (MiniLM, 384 dimensions) : il tourne sur le processeur, et des modèles 2 à 4 fois plus gros ne font pas mieux (section 10.6).
 - On calcule une seule fois tout ce qui coûte cher (embeddings, API, LLM), et on le sauve dans un fichier.
 - Pour recommander, il ne faut ni Internet ni LLM.
 - Avec un LLM payant par API, les 482 000 tokens auraient coûté quelques centimes à quelques dollars selon le modèle. Mais le gain sur le score était nul, donc le local gratuit suffisait.
@@ -455,7 +475,7 @@ Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API paya
 
 ## 14. Limites
 
-- **On recommande surtout des livres déjà lus.** Environ la moitié de nos recommandations sont des livres déjà empruntés par le lecteur. C'est ce que récompense la MAP (section 10.1), mais pour un vrai lecteur c'est peu utile. Une vraie bibliothèque ferait deux listes : « à reprendre » et « à découvrir ».
+- **On recommande surtout des livres déjà lus.** Environ la moitié de nos recommandations sont des livres déjà empruntés par le lecteur. C'est ce que récompense la MAP (section 10.1), donc on ne peut pas les retirer de la soumission Kaggle sans perdre presque tout le score. Mais pour un vrai lecteur, c'est peu utile. Dans l'application, on sépare donc les livres « Borrow again » et « New for you », avec un filtre (section 15).
 - **Biais de popularité :** les livres très empruntés ressortent plus souvent, et on complète avec les plus populaires quand il manque des livres.
 - **Démarrage à froid :**
   - 9.6 % des livres empruntés dans le test n'avaient jamais été empruntés avant. Le filtrage collaboratif ne peut pas les trouver, seul le texte peut aider.
@@ -467,13 +487,34 @@ Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API paya
 
 ## 15. Application Streamlit
 
-Nathan a fait une librairie en pixel art dans `app/app.py`. On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), puis on clique sur **Find my books**.
+Nathan a fait une librairie en pixel art dans `app/app.py`. Clément a ajouté les étiquettes, les explications et le filtre. L'interface est en anglais.
 
-Le libraire se retourne, recule vers les rayons et s'arrête un instant pour chercher les livres. Quand il revient au comptoir, on voit les **10 recommandations dans l'ordre du modèle**, avec le titre, l'auteur et la couverture si elle est disponible. Le panneau indique aussi la méthode utilisée (`user-user + item-item + embeddings`) et le nom du CSV.
+On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), ou on choisit un lecteur de démo, puis on clique sur **Find my books**. Le libraire se retourne, recule vers les rayons et s'arrête un instant pour chercher les livres. Quand il revient au comptoir, on voit les 10 recommandations.
 
-**Comment ça marche.** Streamlit lit les listes déjà calculées dans `submission/fusion_user_item.csv`. Il retrouve les titres et les auteurs dans `data/cleaned/items.csv`. Les images du décor sont dans `app/assets/`. Une fois les fichiers préparés, l'application tourne en local et hors ligne.
+**Ce que montre le panneau :**
+- **Les lecteurs de démo :** un lecteur typique, un lecteur qui relit beaucoup, un gros lecteur et un nouveau lecteur avec un seul livre.
+- **Le modèle utilisé :** c'est toujours notre modèle final, la fusion user-user + item-item + embeddings. Le panneau l'indique, avec son score Kaggle.
+- **Les 10 livres**, avec le titre, l'auteur et la couverture si elle est disponible. Les nouveaux livres viennent en premier, puis les livres à reprendre.
+- **Une étiquette pour chaque livre :**
+  - **↺ Borrow again** : le lecteur a déjà emprunté ce livre. On affiche combien de fois et quand.
+  - **✦ New for you** : le lecteur ne l'a jamais emprunté.
+- **Une explication pour chaque nouveau livre :**
+  - « Same author as X, which you borrowed » ;
+  - « Same subject as X: roman policier ». On prend le sujet commun le plus rare, donc le plus précis ;
+  - « 12 readers who borrowed X also borrowed this one ». C'est l'idée du filtrage collaboratif ;
+  - sinon : livre très populaire, ou lecteurs aux goûts proches.
+- **Un filtre** All / Borrow again / New for you. C'est notre réponse à la limite « on recommande surtout des livres déjà lus » (section 14) : le lecteur peut ne garder que les découvertes.
+- **Les 5 derniers livres** empruntés par le lecteur.
+
+**Comment ça marche :**
+- Streamlit lit les listes déjà calculées dans `submission/fusion_user_item.csv`.
+- Il retrouve les titres, les auteurs et les sujets dans `data/cleaned/items.csv`, et l'historique des lecteurs dans `data/cleaned/interactions.csv`. C'est ce qui permet de calculer les étiquettes et les explications.
+- Les images du décor sont dans `app/assets/`.
+- L'application tourne en local et hors ligne. Seules les couvertures viennent d'Internet (Open Library), et on peut les désactiver avec une case à cocher. Sans Internet, une case de couleur remplace la couverture.
 
 Pour lancer l'application, voir la section 16.
+
+_Captures d'écran à ajouter._
 
 ---
 
@@ -501,6 +542,8 @@ python src/enrichissement_data/enrichir_llm.py           # ~1 h
 # évaluation locale
 python src/evaluation.py                                 # tableaux de résultats
 python src/evaluation_association.py                     # règles d'association (~3 min)
+python src/Embeddings/embeddings_grand.py                # facultatif : embeddings plus gros (~3 min par modèle)
+python src/evaluation_embeddings.py                      # comparaison des embeddings (~10 min)
 
 # soumission finale
 python "src/merge user item/fusion_user_item.py"         # submission/fusion_user_item.csv
@@ -530,8 +573,9 @@ src/
   cleaning.py                 nettoyage
   evaluation.py               validation locale (item-item, hybrides, texte, piste A)
   evaluation_association.py   règles d'association
+  evaluation_embeddings.py    comparaison des modèles d'embeddings
   item-item/                  item-item v1, v2 et variantes de demi-vie
-  Embeddings/                 v3 TF-IDF, v4 embeddings, embeddings.py, user-user v12
+  Embeddings/                 v3 TF-IDF, v4 embeddings, embeddings.py, embeddings_grand.py, user-user v12
   user-user/                  user-user v1 à v11 et leurs évaluations (Nathan)
   merge user item/            fusions item-item + user-user :
                                 fusion_user_item.py (finale, Nathan), hybride.py, hybride_v2.py (Clément),
