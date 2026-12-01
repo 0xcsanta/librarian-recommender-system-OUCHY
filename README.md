@@ -231,30 +231,37 @@ On a gardé **demi-vie 240, beta 0.7**. Toutes ces valeurs sont très proches : 
 
 ## 7. User-user
 
-Partie de Nathan. Scripts : `src/user-user/` (v1 à v10) et `src/Embeddings/user_knn_v12_embeddings.py`.
+Partie de Nathan. Les scripts sont dans `src/user-user/` et la v12 avec embeddings dans `src/Embeddings/user_knn_v12_embeddings.py`.
 
-Idée : on trouve les lecteurs qui ont emprunté les mêmes livres que toi, et on te propose ce qu'ils ont emprunté.
+L'idée est de trouver les lecteurs qui ont emprunté les mêmes livres que toi. On regarde ensuite ce qu'ils ont emprunté, en donnant plus de poids aux lecteurs qui te ressemblent le plus. On mesure cette ressemblance avec la similarité cosinus, comme dans le cours.
 
-| Version | Ce qui change |
-|---|---|
-| v1 | Similarité cosinus entre lecteurs, somme pondérée des emprunts des voisins (formule du cours) |
-| v2 | On garde seulement les n voisins les plus proches (testé avec n = 20, 50, 100) |
-| v3 | Poids selon la date du dernier emprunt (demi-vie) |
-| v4 | Poids selon le nombre d'emprunts du livre |
-| v5 | **IDF** sur les profils : un livre rare partagé avec quelqu'un compte plus qu'un livre que tout le monde a lu |
-| v6 | On ajoute le propre historique du lecteur (« poids_soi ») et une puissance sur les similarités, pour renforcer les voisins très proches |
-| v7 – v9 | Fréquence + récence combinées |
-| v10 | Meilleure combinaison d'une grande grille de réglages |
-| v11 – v12 | v10 + **10 % d'embeddings** : on fait le profil du lecteur avec les embeddings de ses livres, puis on cherche les livres proches de ce profil |
+### De la v1 à la v12
 
-La v12 a été réglée sur la date de coupure commune (`experiments/experiments_user_validation.csv`, 144 combinaisons) :
+| Version | Ce qui change | Kaggle (MAP@10) |
+|---|---|---:|
+| v1 | Matrice lecteur × livre avec des 0 et des 1. On fait une somme pondérée des emprunts des voisins. | 0.11075 |
+| v2 | On garde seulement les lecteurs les plus proches. On teste plusieurs nombres de voisins. | 0.11142 |
+| v3 – v4 | On teste séparément la récence et le nombre d'emprunts. À ce stade, ces deux essais donnent un score plus bas. | 0.10152 / 0.10338 |
+| v5 | On ajoute l'**IDF**. Deux lecteurs qui partagent un livre rare se ressemblent davantage que s'ils partagent un best-seller. | 0.11586 |
+| v6 | On inclut aussi les emprunts du lecteur lui-même, car il peut reprendre un livre. On teste une puissance sur les similarités pour donner plus de poids aux voisins les plus proches. | 0.14753 |
+| v7 | On reteste la **fréquence**, avec l'historique propre inclus. Un livre emprunté plusieurs fois compte davantage. | 0.16189 |
+| v8 – v9 | On combine fréquence et récence. Le poids d'un livre diminue quand son dernier emprunt est ancien. On ajuste ensuite l'IDF et la puissance des similarités. | 0.16756 → 0.16822 |
+| v10 | On teste 648 combinaisons de réglages sur les deux découpages par lecteur. Les gains deviennent petits, donc on garde cette version comme référence avant d'ajouter les embeddings. | 0.16837 |
+| v11 | On ajoute les **embeddings** de Clément. Le score final combine 90 % de user-user et 10 % de contenu, après normalisation. | 0.17184 |
+| **v12** | On reprend le mélange de la v11 et on règle le user-user avec une date de coupure commune (section 5). | **0.17229** |
 
-| | Validation MAP@10 | Test MAP@10 |
-|---|---|---|
+L'IDF de la v5 est calculé sur les **emprunts**. Dans le calcul, chaque lecteur joue le rôle d'un document et chaque livre celui d'un mot. Les embeddings de la v11 utilisent le **texte** des notices. On combine les vecteurs des livres déjà empruntés pour représenter les goûts du lecteur, puis on cherche des livres proches de ce profil.
+
+### Le réglage de la v12
+
+On a testé 72 jeux de paramètres, chacun avec et sans embeddings, soit **144 essais** sur la validation commune (`experiments/experiments_user_validation.csv`). On a retenu 100 voisins, une puissance de 3, un poids propre de 1 et une demi-vie de 180 jours. Le score de contenu garde un poids de 0.10.
+
+| Modèle | Validation MAP@10 | Test MAP@10 |
+|---|---:|---:|
 | user-user sans embeddings (meilleur réglage) | 0.1778 | – |
-| **user-user v12 + embeddings** (100 voisins, puissance 3, poids_soi 1, demi-vie 180, embeddings 0.10) | **0.1803** | 0.1114 |
+| **user-user v12 + embeddings** | **0.1803** | 0.1114 |
 
-Ici, les embeddings apportent +0.0025, beaucoup plus que dans l'item-item. Ils donnent une idée des goûts du lecteur qui complète bien les voisins.
+Sur la validation, le meilleur user-user avec embeddings gagne environ **0.0025** sur le meilleur sans embeddings. On garde la v12 pour la fusion avec l'item-item.
 
 ---
 
@@ -280,7 +287,7 @@ Les deux méthodes ne se trompent pas sur les mêmes lecteurs. Le mélange gagne
 |---|---|---|---|---|
 | hybride v1 | item v3 + user-user v10, alpha 0.1 à 0.2 | 0.1821 | 0.1109 | 0.17323 |
 | hybride v2 | item v3 + user-user v12 (embeddings), alpha 0.3 | 0.1820 | 0.1129 | 0.17448 |
-| **fusion finale** | comme v2, avec trois différences : demi-vie de l'item-item 180, scores user-user divisés par la somme des poids, poids user 0.7 choisi sur une grille de 21 valeurs | **0.1821** | – | **0.17462** |
+| **fusion finale** | 70 % user-user v12 + 30 % item-item v3, avec une demi-vie de 180 jours pour l'item-item. Poids choisi sur la validation parmi 21 valeurs | **0.1821** | – | **0.17462** |
 
 La fusion finale et l'hybride v2 sont presque le même modèle. L'écart sur Kaggle (+0.00014) est du même ordre que le bruit du classement public.
 
@@ -460,7 +467,15 @@ Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API paya
 
 ## 15. Application Streamlit
 
+Nathan a fait une librairie en pixel art dans `app/app.py`. On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), puis on clique sur **Find my books**.
 
+Le libraire se retourne, recule vers les rayons et s'arrête un instant pour chercher les livres. Quand il revient au comptoir, on voit les **10 recommandations dans l'ordre du modèle**, avec le titre, l'auteur et la couverture si elle est disponible. Le panneau indique aussi la méthode utilisée (`user-user + item-item + embeddings`) et le nom du CSV.
+
+**Comment ça marche.** Streamlit lit les listes déjà calculées dans `submission/fusion_user_item.csv`. Il retrouve les titres et les auteurs dans `data/cleaned/items.csv`. Les images du décor sont dans `app/assets/`. Une fois les fichiers préparés, l'application tourne en local et hors ligne.
+
+Pour lancer l'application, voir la section 16.
+
+![La librairie et les dix recommandations affichées pour le lecteur 112](docs/demo-streamlit.png)
 
 ---
 
@@ -494,8 +509,9 @@ python "src/merge user item/fusion_user_item.py"         # submission/fusion_use
 python "src/merge user item/hybride_v2.py"               # submission/hybride_v2.csv
 
 # application
-streamlit run app/app.py
-```
+python -m pip install streamlit
+python -m streamlit run app/app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+Ouvrir [127.0.0.1:8501](http://127.0.0.1:8501) dans le navigateur. Pour tester uniquement le site, il suffit d'avoir le catalogue nettoyé, le CSV de la fusion et les images de `app/assets/`.
 
 ---
 
