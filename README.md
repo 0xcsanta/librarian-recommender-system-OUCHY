@@ -511,7 +511,10 @@ On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), ou on cho
 
 Pour lancer l'application, voir la section 16.
 
+Interface du début, on doit rentrer un userID pour pouvoir lancer la recherche
 <img width="2760" height="1734" alt="image" src="https://github.com/user-attachments/assets/f592d3f3-ade5-43bc-9658-abe538fce153" />
+
+Recherche effectué, donne les dix meilleures livres, avec la précision sur le livre s'il est nouveau ou non
 <img width="2848" height="1728" alt="image" src="https://github.com/user-attachments/assets/63bbb728-6321-443b-b60b-0fe4c230d322" />
 
 
