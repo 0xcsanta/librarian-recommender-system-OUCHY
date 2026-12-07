@@ -451,7 +451,9 @@ Le test est plus bas que la validation parce qu'il couvre 231 jours au lieu de 4
 
 ## 13. Coûts et temps de calcul
 
-Tout a tourné sur un MacBook (puce M5, 24 Go). Aucun GPU loué, aucune API payante.
+Section 9 a tourné sur un MacBook (puce M5, 24 Go, Clément). Aucun GPU loué, aucune API payante.
+Sinon user-user, item-item, et le hybride on tourné respectivement sur l'ordi de nathan (8go surface pro 9) et le Mac de Clément.
+
 
 | Étape | Quand | Temps | Coût |
 |---|---|---|---|
