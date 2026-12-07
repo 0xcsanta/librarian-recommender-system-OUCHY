@@ -461,16 +461,13 @@ Sinon user-user, item-item, et le hybride on tourné respectivement sur l'ordi d
 | Embeddings (`embeddings.py`) | une fois | environ 5 min | 0 $ |
 | Embeddings plus gros (`embeddings_grand.py`) | une fois par modèle | environ 3 min par modèle sur la puce du Mac, plus le téléchargement (≈ 1 Go pour mpnet, ≈ 2.3 Go pour bge-m3) | 0 $ |
 | Open Library | une fois | environ 7 800 requêtes (≈ 720 paquets de 50 ISBN + 7 066 œuvres), 1 s d'attente entre chaque, quelques heures | 0 $ |
-| LLM local (gemma4:12b) | une fois | 1 633 livres, 54 min, 482 368 tokens lus et 75 334 tokens écrits | 0 $ (électricité seulement) |
+| LLM local (gemma4:12b) | une fois | 1 633 livres, 54 min, 482 368 tokens lus et 75 334 tokens écrits | 0 $ |
 | Évaluation complète (`evaluation.py`) | à chaque essai | quelques minutes ; un passage validation + test de l'hybride ≈ 27 s | 0 $ |
-| Faire les recommandations pour Kaggle | à chaque soumission | de quelques secondes à quelques minutes | 0 $ |
 
 **Choix pour la sobriété :**
 - On utilise des matrices creuses.
 - On garde le petit modèle d'embeddings (MiniLM, 384 dimensions) : il tourne sur le processeur, et des modèles 2 à 4 fois plus gros ne font pas mieux (section 10.6).
-- On calcule une seule fois tout ce qui coûte cher (embeddings, API, LLM), et on le sauve dans un fichier.
 - Pour recommander, il ne faut ni Internet ni LLM.
-- Avec un LLM payant par API, les 482 000 tokens auraient coûté quelques centimes à quelques dollars selon le modèle. Mais le gain sur le score était nul, donc le local gratuit suffisait.
 
 ---
 
@@ -482,13 +479,12 @@ Sinon user-user, item-item, et le hybride on tourné respectivement sur l'ordi d
   - 9.6 % des livres empruntés dans le test n'avaient jamais été empruntés avant. Le filtrage collaboratif ne peut pas les trouver, seul le texte peut aider.
   - Les lecteurs avec 1 ou 2 emprunts reçoivent surtout des livres populaires.
 - **Petits écarts :** au-dessus de 0.17, les différences entre nos versions sont de l'ordre de 0.001. C'est proche du bruit du classement public.
-- **Plafond :** même un classement parfait des livres déjà lus ne donnerait que 0.2457 en validation.
 
 ---
 
 ## 15. Application Streamlit
 
-Nathan a fait une librairie en pixel art dans `app/app.py`. Clément a ajouté les étiquettes, les explications et le filtre. L'interface est en anglais.
+Nathan a fait une librairie en pixel art dans `app/app.py`. Clément a ajouté les étiquettes, les explications et le filtre.
 
 On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), ou on choisit un lecteur de démo, puis on clique sur **Find my books**. Le libraire se retourne, recule vers les rayons et s'arrête un instant pour chercher les livres. Quand il revient au comptoir, on voit les 10 recommandations.
 
@@ -515,7 +511,7 @@ On entre un numéro de lecteur dans **Reader ID** (par exemple `112`), ou on cho
 
 Pour lancer l'application, voir la section 16.
 
-_Captures d'écran à ajouter._
+
 
 ---
 
@@ -590,13 +586,11 @@ submission/                   CSV envoyés sur Kaggle (pas sur GitHub)
 
 ## 18. Utilisation de l'IA
 
-Comme demandé, on indique où on a utilisé l'IA :
+Comment avons nous utilisé l'IA :
 - **Préparation des données :** un LLM local (gemma4:12b avec Ollama) a donné un genre et des thèmes aux 1 633 livres sans aucune information (section 9.2). Il n'est **pas** utilisé pour recommander.
 - **Aide au code :** on a utilisé un assistant IA (Claude et codex) tout au long du projet, comme un camarade à qui on pose des questions. On s'en servait surtout :
   - quand on avait une erreur qu'on ne comprenait pas ;
   - quand on bloquait sur un problème de code ;
   - quand on ne savait pas quelle librairie ou quelle fonction utiliser ;
   - pour proposer des idées d'expériences et nous aider à lire les résultats.
-
-  On a toujours gardé la main. 
-- **Rapport :** l'assistant nous a aussi aidés à mettre en forme ce README, à partir de nos notes et de nos résultats.
+  - traduction et formulation du README en anglais
