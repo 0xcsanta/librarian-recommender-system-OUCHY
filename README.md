@@ -117,8 +117,8 @@ Script : `src/cleaning.py` (de `data/raw/` vers `data/cleaned/`). Les choix ont 
 ### Interactions
 | Décision | Pourquoi |
 |---|---|
-| Supprimer les **doubles scans** : même lecteur, même livre, moins d'1 jour d'écart. On passe de 87 047 à **78 478** lignes | Ce sont des doublons techniques. Vérifié sur Kaggle : sans ce nettoyage, 0.16881 ; avec, 0.16915 |
-| **Garder** les ré-emprunts (1 jour d'écart ou plus) | Environ 30 % des emprunts futurs sont des livres déjà empruntés. C'est un signal très fort (section 10.1) |
+| Supprimer les **doubles scans** : même lecteur, même livre, moins d'1 jour d'écart. On passe de 87 047 à **78 478** lignes | Ce sont des doublons techniques. Vérifié sur Kaggle : sans ce nettoyage, 0.16881 ; avec, 0.16915. Après reflexion nous nous sommes rendues comptes que ce n'etais pas la bonne jsutification (le score kaggle) mais que il fallait supprimer ces doubles scans car ca faussés les datas  |
+| **Garder** les ré-emprunts (1 jour d'écart ou plus) | Environ 30 % des emprunts futurs sont des livres déjà empruntés. (section 10.1) |
 | Convertir `t` en entier | Les dates étaient en float |
 
 ### Livres
