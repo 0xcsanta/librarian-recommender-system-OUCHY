@@ -346,8 +346,7 @@ On ajoute le texte enrichi à la colonne `text` du TF-IDF, et on relance l'hybri
 Analyse faite sur la validation :
 - 31 % des emprunts de la validation sont des livres que le lecteur avait **déjà** empruntés.
 - Si on interdit de recommander un livre déjà lu, la MAP passe de 0.182 à **0.017**. Environ 90 % du score vient donc des relectures.
-- 67.5 % des lecteurs n'empruntent que des livres nouveaux. Pour eux, l'AP est d'environ 0.005 : prédire un livre jamais lu parmi 15 000 est très dur.
-- Un « oracle » qui mettrait parfaitement en tête les bons livres déjà lus ferait 0.2457 en validation. C'est le plafond de cette approche.
+- 67.5 % des lecteurs n'empruntent que des livres nouveaux. Prédire un livre jamais lu parmi 15 000 est très dur.
 
 On a testé un poids sur les livres déjà lus (`src/merge user item/hybride_v3.py`, `poids_relecture`). Le baisser fait toujours moins bien, et le monter ne change rien. On garde donc 1.
 
