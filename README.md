@@ -7,7 +7,7 @@
 |---|---|
 | Meilleur score Kaggle (public) | **0.17462**, avec la fusion user-user + item-item (`src/merge user item/fusion_user_item.py`) |
 
-| Vidéo | _lien YouTube à ajouter_ |
+| Vidéo | (https://docs.google.com/videos/d/1nY3f4xrlogh1eWGxFnmXj5vNO5FzuM8-YP09yOffNCU/play?usp=sharing)|
 | Équipe | Clément SANTACREU, Nathan Marchand |
 
 ---
