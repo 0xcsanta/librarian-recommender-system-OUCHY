@@ -523,8 +523,8 @@ Recherche effectué, donne les dix meilleures livres, avec la précision sur le 
 ## 16. Lancer le projet
 
 ```bash
-git clone https://github.com/0xcsanta/Project-DATA-ML-OUCHY.git
-cd Project-DATA-ML-OUCHY
+git clone https://github.com/0xcsanta/librarian-recommender-system-OUCHY.git
+cd librarian-recommender-system-OUCHY
 python -m venv venv
 source venv/bin/activate          # Windows : venv\Scripts\Activate.ps1
 pip install -r requirements.txt
