@@ -7,7 +7,7 @@
 |---|---|
 | Best Kaggle score (public) | **0.17462**, with the user-user + item-item fusion (`src/merge user item/fusion_user_item.py`) |
 
-| Video | (<https://docs.google.com/videos/d/1nY3f4xrlogh1eWGxFnmXj5vNO5FzuM8-YP09yOffNCU/play?usp=sharing)|>)|
+| Video | [Watch the video](https://docs.google.com/videos/d/1nY3f4xrlogh1eWGxFnmXj5vNO5FzuM8-YP09yOffNCU/play?usp=sharing) |
 | Team | Clément SANTACREU, Nathan Marchand |
 
 ---
@@ -117,8 +117,8 @@ Script: `src/cleaning.py` (from `data/raw/` to `data/cleaned/`). The choices wer
 ### Interactions
 | Decision | Why |
 |---|---|
-| Remove the **double scans**: same reader, same book, less than 1 day apart. We go from 87,047 to **78,478** rows | These are technical duplicates. Checked on Kaggle: 0.16881 without this cleaning, 0.16915 with it |
-| **Keep** the re-borrows (1 day apart or more) | About 30% of future loans are books already borrowed. It is a very strong signal (section 10.1) |
+| Remove the **double scans**: same reader, same book, less than 1 day apart. We go from 87,047 to **78,478** rows | These are technical duplicates. Checked on Kaggle: 0.16881 without this cleaning, 0.16915 with it. On reflection, we realised that this was not the right justification (the Kaggle score): these double scans had to be removed because they distorted the data |
+| **Keep** the re-borrows (1 day apart or more) | About 30% of future loans are books already borrowed. (section 10.1) |
 | Convert `t` to an integer | The dates were floats |
 
 ### Books
@@ -346,8 +346,7 @@ We add the enriched text to the `text` column of the TF-IDF, and run hybrid v2 a
 Analysis done on the validation:
 - 31% of the validation loans are books that the reader had **already** borrowed.
 - If we forbid recommending a book already read, the MAP goes from 0.182 to **0.017**. About 90% of the score therefore comes from rereads.
-- 67.5% of readers only borrow new books. For them, the AP is about 0.005: predicting a never-read book among 15,000 is very hard.
-- An "oracle" that would perfectly rank the right books already read would score 0.2457 on the validation. This is the ceiling of this approach.
+- 67.5% of readers only borrow new books. Predicting a never-read book among 15,000 is very hard.
 
 We tested a weight on the books already read (`src/merge user item/hybride_v3.py`, `poids_relecture`). Lowering it always does worse, and raising it changes nothing. We therefore keep 1.
 
@@ -452,7 +451,9 @@ The test is lower than the validation because it covers 231 days instead of 45: 
 
 ## 13. Costs and compute time
 
-Everything ran on a MacBook (M5 chip, 24 GB). No rented GPU, no paid API.
+Section 9 ran on a MacBook (M5 chip, 24 GB, Clément). No rented GPU, no paid API.
+Otherwise, the user-user, the item-item and the hybrid ran respectively on Nathan's computer (8 GB Surface Pro 9) and on Clément's Mac.
+
 
 | Step | When | Time | Cost |
 |---|---|---|---|
@@ -460,16 +461,13 @@ Everything ran on a MacBook (M5 chip, 24 GB). No rented GPU, no paid API.
 | Embeddings (`embeddings.py`) | once | about 5 min | $0 |
 | Larger embeddings (`embeddings_grand.py`) | once per model | about 3 min per model on the Mac chip, plus the download (≈ 1 GB for mpnet, ≈ 2.3 GB for bge-m3) | $0 |
 | Open Library | once | about 7,800 requests (≈ 720 batches of 50 ISBNs + 7,066 works), 1 s wait between each, a few hours | $0 |
-| Local LLM (gemma4:12b) | once | 1,633 books, 54 min, 482,368 tokens read and 75,334 tokens written | $0 (electricity only) |
+| Local LLM (gemma4:12b) | once | 1,633 books, 54 min, 482,368 tokens read and 75,334 tokens written | $0 |
 | Full evaluation (`evaluation.py`) | at each trial | a few minutes; one validation + test run of the hybrid ≈ 27 s | $0 |
-| Making the recommendations for Kaggle | at each submission | from a few seconds to a few minutes | $0 |
 
 **Choices for frugality:**
 - We use sparse matrices.
 - We keep the small embedding model (MiniLM, 384 dimensions): it runs on the CPU, and models 2 to 4 times larger do not do better (section 10.6).
-- We compute everything expensive (embeddings, API, LLM) only once, and save it in a file.
 - To recommend, we need neither Internet nor an LLM.
-- With a paid LLM through an API, the 482,000 tokens would have cost a few cents to a few dollars depending on the model. But the gain on the score was zero, so the free local one was enough.
 
 ---
 
@@ -481,13 +479,12 @@ Everything ran on a MacBook (M5 chip, 24 GB). No rented GPU, no paid API.
   - 9.6% of the books borrowed in the test had never been borrowed before. Collaborative filtering cannot find them, only the text can help.
   - Readers with 1 or 2 loans mostly receive popular books.
 - **Small gaps:** above 0.17, the differences between our versions are of the order of 0.001. This is close to the noise of the public leaderboard.
-- **Ceiling:** even a perfect ranking of the books already read would only give 0.2457 on the validation.
 
 ---
 
 ## 15. Streamlit application
 
-Nathan made a pixel-art bookshop in `app/app.py`. Clément added the labels, the explanations and the filter. The interface is in English.
+Nathan made a pixel-art bookshop in `app/app.py`. Clément added the labels, the explanations and the filter.
 
 We enter a reader number in **Reader ID** (for example `112`), or pick a demo reader, then click **Find my books**. The bookseller turns around, walks back to the shelves and stops for a moment to look for the books. When he comes back to the counter, we see the 10 recommendations.
 
@@ -514,15 +511,20 @@ We enter a reader number in **Reader ID** (for example `112`), or pick a demo re
 
 To launch the application, see section 16.
 
-_Screenshots to add._
+Starting interface: we have to enter a user ID to launch the search
+<img width="2760" height="1734" alt="image" src="https://github.com/user-attachments/assets/f592d3f3-ade5-43bc-9658-abe538fce153" />
+
+Search done: it gives the ten best books, saying for each book whether it is new or not
+<img width="2848" height="1728" alt="image" src="https://github.com/user-attachments/assets/63bbb728-6321-443b-b60b-0fe4c230d322" />
+
 
 ---
 
 ## 16. Running the project
 
 ```bash
-git clone https://github.com/0xcsanta/Project-DATA-ML-OUCHY.git
-cd Project-DATA-ML-OUCHY
+git clone https://github.com/0xcsanta/librarian-recommender-system-OUCHY.git
+cd librarian-recommender-system-OUCHY
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -589,13 +591,11 @@ submission/                   CSVs sent to Kaggle (not on GitHub)
 
 ## 18. Use of AI
 
-As requested, we state where we used AI:
+How did we use AI:
 - **Data preparation:** a local LLM (gemma4:12b with Ollama) gave a genre and themes to the 1,633 books with no information at all (section 9.2). It is **not** used to recommend.
 - **Code help:** we used an AI assistant (Claude and codex) throughout the project, like a classmate we ask questions to. We mostly used it:
   - when we had an error we did not understand;
   - when we were stuck on a code problem;
   - when we did not know which library or function to use;
   - to suggest ideas for experiments and help us read the results.
-
-  We always kept control.
-- **Report:** the assistant also helped us format this README, from our notes and results.
+  - translation and wording of the README in English
